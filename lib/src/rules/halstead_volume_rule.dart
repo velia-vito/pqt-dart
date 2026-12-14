@@ -99,8 +99,9 @@ class _Visitor extends SimpleAstVisitor<void> {
   @override
   void visitConstructorDeclaration(ConstructorDeclaration node) {
     // An unnamed constructor's `name` is null (its name is the class name);
-    // `errorRange` marks the constructor's name for both named and unnamed
-    // forms, so the diagnostic always points at the declaration's name.
+    // `errorRange` spans the constructor's name portion -- the class name
+    // when unnamed, the full `Class.name` when named -- so the diagnostic
+    // always starts at the class name.
     _measure(node, sourceRange: node.errorRange);
   }
 

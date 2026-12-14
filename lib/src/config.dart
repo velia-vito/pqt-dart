@@ -33,6 +33,10 @@ class PqtConfigException implements Exception {
 ///
 /// Gate keys omit the `pqt_` prefix (rule codes keep it:
 /// `// ignore: pqt_dart/<rule_code>`). Partial overrides merge onto defaults.
+///
+/// Numeric gates fire when the metric EXCEEDS the limit — except
+/// `maintainability_index`, where a high index is good and the gate fires
+/// BELOW the limit (default 40).
 class PqtConfig {
   /// Every known gate name.
   static const Set<String> gateNames = <String>{
@@ -46,6 +50,7 @@ class PqtConfig {
     'nesting',
     'doc_comment',
     'sloc',
+    'maintainability_index',
     'duplication',
   };
 
@@ -59,6 +64,7 @@ class PqtConfig {
     'call_nesting': 4,
     'nesting': 4,
     'sloc': 1000,
+    'maintainability_index': 40,
   };
 
   static const _defaultDuplicationLimitPercent = 5.0;

@@ -12,6 +12,7 @@ void main() {
       expect(c.limit('argument_count'), 5);
       expect(c.limit('statement_count'), 40);
       expect(c.limit('halstead_volume'), 1000);
+      expect(c.limit('maintainability_index'), 40);
       expect(c.limit('call_nesting'), 4);
       expect(c.limit('nesting'), 4);
       expect(c.limit('sloc'), 1000);
@@ -55,6 +56,7 @@ void main() {
         'nesting',
         'doc_comment',
         'sloc',
+        'maintainability_index',
         'duplication',
       });
     });
@@ -96,6 +98,8 @@ gates:
     check_private: false
   sloc:
     limit: 300
+  maintainability_index:
+    limit: 30
   duplication:
     enabled: true
     limit_percent: 2.5
@@ -113,6 +117,7 @@ gates:
       expect(c.limit('nesting'), 2);
       expect(c.checkPrivateDocs, isFalse);
       expect(c.limit('sloc'), 300);
+      expect(c.limit('maintainability_index'), 30);
       expect(c.duplicationLimitPercent, 2.5);
       expect(c.duplicationMinTokens, 70);
     });

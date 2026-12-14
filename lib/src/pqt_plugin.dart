@@ -9,6 +9,7 @@ import 'rules/coupling_rule.dart';
 import 'rules/cyclomatic_complexity_rule.dart';
 import 'rules/doc_comment_rule.dart';
 import 'rules/halstead_volume_rule.dart';
+import 'rules/maintainability_index_rule.dart';
 import 'rules/nesting_rule.dart';
 import 'rules/sloc_rule.dart';
 import 'rules/statement_count_rule.dart';
@@ -27,6 +28,7 @@ class PqtDartPlugin extends Plugin {
     registry.registerWarningRule(CyclomaticComplexityRule());
     registry.registerWarningRule(DocCommentRule());
     registry.registerWarningRule(HalsteadVolumeRule());
+    registry.registerWarningRule(MaintainabilityIndexRule());
     registry.registerWarningRule(NestingRule());
     registry.registerWarningRule(SlocRule());
     registry.registerWarningRule(StatementCountRule());
