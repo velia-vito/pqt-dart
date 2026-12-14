@@ -1,0 +1,11 @@
+# Dart / pub
+.dart_tool/
+.packages
+build/
+pubspec.lock
+
+# pqt_dart global-duplication cache (Phase 4)
+.pqt-cache/
+
+# Transient spike probe log (evidence recorded in .opencode/PROGRESS.md)
+.opencode/spike-context.log
