@@ -168,6 +168,31 @@ class Gamma {
 ''');
   }
 
+  // Bare READS and UPDATE forms connect like bare writes: a bare read of
+  // an instance field resolves to its implicit getter — a
+  // PropertyAccessorElement, which IS an ExecutableElement, so the
+  // shadowing guard must not exclude it (red-team surface 6 found the
+  // exclusion; bare writes already resolved past the guard).
+
+  void test_bare_reads_and_updates_connect() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Eta {
+  int x = 0;
+
+  int get read1 => x;
+
+  void bump() {
+    x++;
+  }
+
+  int read2() {
+    return x + 1;
+  }
+}
+''');
+  }
+
   // Foreign access must NOT connect: `super.tag` (inherited fields belong
   // to the superclass), `b.tag` (receiver is Base, not the measured
   // declaration) and bare `tag` (resolves to Base's field; the measured

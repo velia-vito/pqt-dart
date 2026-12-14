@@ -32,7 +32,9 @@ import '../pqt_config_access.dart';
 ///
 /// * Bare identifiers count when they do not resolve to a local variable,
 ///   parameter or function (shadowing) and the name matches an own
-///   instance field.
+///   instance field. A bare read/write of an instance field resolves to
+///   its implicit getter/setter (a `PropertyAccessorElement` — an
+///   `ExecutableElement`, but NOT excluded by the shadowing guard).
 /// * `prefix.name` and `target.name` count when the receiver's static
 ///   type is the declaration itself; `super.name` never counts (inherited
 ///   fields belong to the superclass's cohesion).
@@ -157,10 +159,15 @@ class _Visitor extends SimpleAstVisitor<void> {
       if (node is SimpleIdentifier) {
         final element = node.element;
         // Shadowed by a local/parameter or a function name: not a field
-        // access.
+        // access. A bare read/write of an instance field resolves to its
+        // implicit getter/setter -- a PropertyAccessorElement, which IS
+        // an ExecutableElement, so accessors are explicitly let through
+        // (red-team surface 6 found the exclusion; it turned every
+        // bare-read-shared class into false positives).
         if (element is LocalVariableElement ||
             element is FormalParameterElement ||
-            element is ExecutableElement) {
+            (element is ExecutableElement &&
+                element is! PropertyAccessorElement)) {
           return;
         }
         if (ownFields.contains(node.name)) accessed.add(node.name);
