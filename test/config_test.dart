@@ -15,6 +15,7 @@ void main() {
       expect(c.limit('maintainability_index'), 40);
       expect(c.limit('class_cohesion'), 2);
       expect(c.limit('response_for_class'), 50);
+      expect(c.limit('flag_arguments'), 1);
       expect(c.limit('call_nesting'), 4);
       expect(c.limit('nesting'), 4);
       expect(c.limit('sloc'), 1000);
@@ -61,6 +62,7 @@ void main() {
         'maintainability_index',
         'class_cohesion',
         'response_for_class',
+        'flag_arguments',
         'duplication',
       });
     });
@@ -108,6 +110,8 @@ gates:
     limit: 1
   response_for_class:
     limit: 60
+  flag_arguments:
+    limit: 3
   duplication:
     enabled: true
     limit_percent: 2.5
@@ -128,6 +132,7 @@ gates:
       expect(c.limit('maintainability_index'), 30);
       expect(c.limit('class_cohesion'), 1);
       expect(c.limit('response_for_class'), 60);
+      expect(c.limit('flag_arguments'), 3);
       expect(c.duplicationLimitPercent, 2.5);
       expect(c.duplicationMinTokens, 70);
     });
