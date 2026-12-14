@@ -364,4 +364,38 @@ void upsilon() {
 ''';
     await assertNoDiagnostics(source);
   }
+
+  // ---------------------------------------------------------------------
+  // Standalone function expressions.
+  // ---------------------------------------------------------------------
+
+  void test_standalone_closure_violates() async {
+    _useLimit(1);
+    final closure = '''(bool c) {
+  if (c) {}
+  if (c) {}
+}''';
+    final source = 'final decide = $closure;\n';
+    // 1 + two decisions = 3 > 1.
+    await assertDiagnostics(source, [
+      lint(source.indexOf(closure), closure.length),
+    ]);
+  }
+
+  void test_closure_inside_named_function_reports_on_declaration_only() async {
+    _useLimit(1);
+    final source = '''
+void host() {
+  final f = (bool c) {
+    if (c) {}
+    if (c) {}
+  };
+}
+''';
+    // The closure folds into host's complexity (3 > 1): one lint at the
+    // declaration name, none at the closure.
+    await assertDiagnostics(source, [
+      lint(source.indexOf('host'), 'host'.length),
+    ]);
+  }
 }

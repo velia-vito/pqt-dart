@@ -17,6 +17,11 @@ import '../pqt_config_access.dart';
 /// Getters and setters never report: a getter has no formal parameters and a
 /// setter's single value parameter sits exactly at any limit ≥ 1. Nested
 /// named functions are measured independently.
+///
+/// Parameter lists never fold into an enclosing function, so EVERY function
+/// expression is gated on its own parameters, wherever it appears — unlike
+/// the other function gates, no standalone-only restriction applies. The
+/// diagnostic for one points at the whole expression.
 class ArgumentCountRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -57,6 +62,7 @@ class ArgumentCountRule extends AnalysisRule {
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);
     registry.addConstructorDeclaration(this, visitor);
+    registry.addFunctionExpression(this, visitor);
   }
 }
 
@@ -82,6 +88,25 @@ class _Visitor extends SimpleAstVisitor<void> {
     // `errorRange` marks the constructor's name for both named and unnamed
     // forms, so the diagnostic always points at the declaration's name.
     _measure(node.parameters, sourceRange: node.errorRange);
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    // A FunctionDeclaration's function-expression half carries the SAME
+    // parameter list and is already reported by the declaration visitor —
+    // skip it to avoid a double report. (MethodDeclaration and
+    // ConstructorDeclaration have no function-expression child.)
+    if (node.parent is FunctionDeclaration) return;
+    // Parameter lists never fold into an enclosing function, so every
+    // remaining function expression is gated on its own parameters,
+    // wherever it appears. There is no name token: report at the whole
+    // expression.
+    final parameters = node.parameters;
+    if (parameters == null) return;
+    final count = parameters.parameters.length;
+    if (count > limit) {
+      rule.reportAtNode(node, arguments: [count, limit]);
+    }
   }
 
   void _measure(

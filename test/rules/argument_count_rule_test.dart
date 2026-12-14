@@ -192,4 +192,36 @@ void nu(int a, int b, int c, int d, int e, int f, int g) {}
 ''';
     await assertNoDiagnostics(source);
   }
+
+  // ---------------------------------------------------------------------
+  // Standalone function expressions. Parameter lists never fold into an
+  // enclosing function, so EVERY function expression is gated on its own
+  // parameters — wherever it appears.
+  // ---------------------------------------------------------------------
+
+  void test_standalone_closure_violates() async {
+    _useLimit(1);
+    final closure = '(int a, int b) {}';
+    final source = 'final many = $closure;\n';
+    // Two parameters > limit 1; the lint points at the closure.
+    await assertDiagnostics(source, [
+      lint(source.indexOf(closure), closure.length),
+    ]);
+  }
+
+  void test_closure_inside_named_function_reports_at_closure() async {
+    _useLimit(1);
+    final closure = '(int a, int b) {}';
+    final source =
+        '''
+void host() {
+  final f = $closure;
+}
+''';
+    // host itself is clean (0 parameters); the inner closure violates on
+    // its own signature.
+    await assertDiagnostics(source, [
+      lint(source.indexOf(closure), closure.length),
+    ]);
+  }
 }

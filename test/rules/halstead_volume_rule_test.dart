@@ -233,4 +233,32 @@ void sink(int x) {}
 ''';
     await assertNoDiagnostics(source);
   }
+
+  // ---------------------------------------------------------------------
+  // Standalone function expressions (red-team finding: a closure in a
+  // variable used to escape measurement entirely).
+  // ---------------------------------------------------------------------
+
+  void test_standalone_closure_violates() async {
+    _useLimit(3);
+    final closure = '() => 1 + 2';
+    final source = 'final handler = $closure;\n';
+    // 6 tokens, all distinct: V = 6 * log2(6) ~= 15.51 > 3.
+    await assertDiagnostics(source, [
+      lint(source.indexOf(closure), closure.length),
+    ]);
+  }
+
+  void test_nested_standalone_closures_report_outer_only() async {
+    _useLimit(3);
+    final outer = '''() {
+  final inner = () => 1 + 2;
+}''';
+    final source = 'final outer = $outer;\n';
+    // Only the outermost standalone closure is measured (the inner one
+    // folds into it): exactly one lint, at the outer expression.
+    await assertDiagnostics(source, [
+      lint(source.indexOf(outer), outer.length),
+    ]);
+  }
 }

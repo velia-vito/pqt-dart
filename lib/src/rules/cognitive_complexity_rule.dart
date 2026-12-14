@@ -10,6 +10,7 @@ import 'package:analyzer/source/source_range.dart';
 
 import '../config.dart';
 import '../pqt_config_access.dart';
+import 'function_scope.dart';
 
 /// Reports functions whose SonarSource-style cognitive complexity exceeds
 /// the configured limit (`cognitive.limit`, default 15).
@@ -29,6 +30,11 @@ import '../pqt_config_access.dart';
 /// Closures (function expressions) count toward the enclosing named
 /// function; nested *named* functions are measured independently and do not
 /// contribute to the enclosing function's score.
+///
+/// Standalone function expressions — the outermost closure not lexically
+/// inside a named function declaration — are measured on their own; the
+/// diagnostic points at the whole expression. Recursion inside a standalone
+/// closure earns no bonus: there is no declared element to compare against.
 class CognitiveComplexityRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -68,6 +74,7 @@ class CognitiveComplexityRule extends AnalysisRule {
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);
     registry.addConstructorDeclaration(this, visitor);
+    registry.addFunctionExpression(this, visitor);
   }
 }
 
@@ -95,14 +102,23 @@ class _Visitor extends SimpleAstVisitor<void> {
     _measure(node, node.body, sourceRange: node.errorRange);
   }
 
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    if (!isStandaloneFunctionExpression(node)) return;
+    _measure(node, node.body);
+  }
+
   void _measure(
-    Declaration node,
+    AstNode node,
     AstNode? body, {
     Token? nameToken,
     SourceRange? sourceRange,
   }) {
     if (body == null) return;
-    final scorer = _Scorer(node.declaredFragment?.element);
+    final selfElement = node is Declaration
+        ? node.declaredFragment?.element
+        : null;
+    final scorer = _Scorer(selfElement);
     final score = scorer.run(body);
     if (score > limit) {
       if (sourceRange != null) {

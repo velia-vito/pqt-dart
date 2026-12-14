@@ -11,6 +11,7 @@ import 'package:analyzer/source/source_range.dart';
 
 import '../config.dart';
 import '../pqt_config_access.dart';
+import 'function_scope.dart';
 
 /// Reports functions whose Halstead volume exceeds the configured limit
 /// (`halstead_volume.limit`, default 1000).
@@ -26,6 +27,9 @@ import '../pqt_config_access.dart';
 /// * Tokens of nested *named* functions are excluded — those declarations
 ///   are measured on their own. Closure tokens count toward the enclosing
 ///   function.
+/// * Standalone function expressions — the outermost closure not lexically
+///   inside a named function declaration — are measured on their own; the
+///   diagnostic points at the whole expression.
 /// * Operands are identifiers, literals (int, double, hexadecimal, string)
 ///   and the `true`/`false`/`null` keywords; every other token is an
 ///   operator.
@@ -69,6 +73,7 @@ class HalsteadVolumeRule extends AnalysisRule {
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);
     registry.addConstructorDeclaration(this, visitor);
+    registry.addFunctionExpression(this, visitor);
   }
 }
 
@@ -97,11 +102,15 @@ class _Visitor extends SimpleAstVisitor<void> {
     _measure(node, sourceRange: node.errorRange);
   }
 
-  void _measure(
-    Declaration node, {
-    Token? nameToken,
-    SourceRange? sourceRange,
-  }) {
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    // A closure inside a named declaration folds into that declaration's
+    // span; only the outermost standalone closure gets its own measure.
+    if (!isStandaloneFunctionExpression(node)) return;
+    _measure(node);
+  }
+
+  void _measure(AstNode node, {Token? nameToken, SourceRange? sourceRange}) {
     final volume = _Volume(node).run();
     if (volume > limit) {
       if (sourceRange != null) {

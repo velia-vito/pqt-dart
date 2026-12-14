@@ -211,4 +211,43 @@ int sink(int x) => x;
 ''';
     await assertNoDiagnostics(source);
   }
+
+  // ---------------------------------------------------------------------
+  // Standalone function expressions.
+  // ---------------------------------------------------------------------
+
+  void test_standalone_closure_violates() async {
+    _useLimit(1);
+    final closure = '''() {
+  sink(sink(sink(1)));
+}''';
+    final source =
+        '''
+final deep = $closure;
+
+int sink(int x) => x;
+''';
+    // sink(sink(sink(1))) nests calls three deep > 1.
+    await assertDiagnostics(source, [
+      lint(source.indexOf(closure), closure.length),
+    ]);
+  }
+
+  void test_closure_inside_named_function_reports_on_declaration_only() async {
+    _useLimit(1);
+    final source = '''
+void host() {
+  final f = () {
+    sink(sink(sink(1)));
+  };
+}
+
+int sink(int x) => x;
+''';
+    // The closure folds into host's depth (3 > 1): one lint at the
+    // declaration name.
+    await assertDiagnostics(source, [
+      lint(source.indexOf('host'), 'host'.length),
+    ]);
+  }
 }

@@ -260,4 +260,38 @@ void sink(int x) {}
 ''';
     await assertNoDiagnostics(source);
   }
+
+  // ---------------------------------------------------------------------
+  // Standalone function expressions.
+  // ---------------------------------------------------------------------
+
+  void test_standalone_closure_violates() async {
+    _useLimit(1);
+    final closure = '''() {
+  var a = 1;
+  var b = 2;
+}''';
+    final source = 'final build = $closure;\n';
+    // Two statements > limit 1.
+    await assertDiagnostics(source, [
+      lint(source.indexOf(closure), closure.length),
+    ]);
+  }
+
+  void test_closure_inside_named_function_reports_on_declaration_only() async {
+    _useLimit(1);
+    final source = '''
+void host() {
+  final f = () {
+    var a = 1;
+    var b = 2;
+  };
+}
+''';
+    // Host: its own declaration statement plus the folded closure's two
+    // statements = 3 > 1: one lint at the declaration name.
+    await assertDiagnostics(source, [
+      lint(source.indexOf('host'), 'host'.length),
+    ]);
+  }
 }

@@ -9,6 +9,7 @@ import 'package:analyzer/source/source_range.dart';
 
 import '../config.dart';
 import '../pqt_config_access.dart';
+import 'function_scope.dart';
 
 /// Reports functions whose call-argument nesting depth exceeds the
 /// configured limit (`call_nesting.limit`, default 4).
@@ -25,6 +26,9 @@ import '../pqt_config_access.dart';
 ///   functions are excluded entirely — their declaration wrapper is
 ///   invisible to the enclosing measurement and their bodies are measured
 ///   on their own.
+/// * Standalone function expressions — the outermost closure not lexically
+///   inside a named function declaration — are measured on their own; the
+///   diagnostic points at the whole expression.
 /// * Super constructor invocations live in initializer lists, which are
 ///   never measured.
 class CallNestingRule extends AnalysisRule {
@@ -64,6 +68,7 @@ class CallNestingRule extends AnalysisRule {
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);
     registry.addConstructorDeclaration(this, visitor);
+    registry.addFunctionExpression(this, visitor);
   }
 }
 
@@ -91,8 +96,14 @@ class _Visitor extends SimpleAstVisitor<void> {
     _measure(node, node.body, sourceRange: node.errorRange);
   }
 
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    if (!isStandaloneFunctionExpression(node)) return;
+    _measure(node, node.body);
+  }
+
   void _measure(
-    Declaration node,
+    AstNode node,
     AstNode? body, {
     Token? nameToken,
     SourceRange? sourceRange,
