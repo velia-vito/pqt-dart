@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:analyzer/analysis_rule/analysis_rule.dart';
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
@@ -11,6 +9,7 @@ import 'package:analyzer/source/source_range.dart';
 
 import '../config.dart';
 import '../pqt_config_access.dart';
+import '../support/function_metrics.dart';
 import 'function_scope.dart';
 
 /// Reports functions whose Halstead volume exceeds the configured limit
@@ -36,6 +35,9 @@ import 'function_scope.dart';
 /// * With N = N1 + N2 (total operator and operand occurrences) and n =
 ///   distinct operator lexemes + distinct operand lexemes, the volume is
 ///   V = N * log2(n); V is 0 when n = 0.
+///
+/// The computation lives in `lib/src/support/function_metrics.dart`
+/// (shared with the maintainability index — single source of truth).
 class HalsteadVolumeRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -111,7 +113,7 @@ class _Visitor extends SimpleAstVisitor<void> {
   }
 
   void _measure(AstNode node, {Token? nameToken, SourceRange? sourceRange}) {
-    final volume = _Volume(node).run();
+    final volume = halsteadVolume(node);
     if (volume > limit) {
       if (sourceRange != null) {
         rule.reportAtSourceRange(
@@ -127,92 +129,5 @@ class _Visitor extends SimpleAstVisitor<void> {
         rule.reportAtNode(node, arguments: [volume.toStringAsFixed(2), limit]);
       }
     }
-  }
-}
-
-/// Computes the Halstead volume of one declaration's token stream.
-class _Volume {
-  final AstNode _declaration;
-
-  _Volume(this._declaration);
-
-  double run() {
-    // Nested named declarations keep their tokens out of this stream.
-    final excluded = <SourceRange>[];
-    _collectExcluded(_declaration, excluded);
-
-    var length = 0; // N: total token occurrences.
-    final operandLexemes = <String>{};
-    final operatorLexemes = <String>{};
-
-    // Start at the first code token: for documented declarations the
-    // beginToken is the doc comment, whose `next` is null.
-    Token? token;
-    if (_declaration is AnnotatedNode) {
-      token = _declaration.firstTokenAfterCommentAndMetadata;
-    } else {
-      token = _declaration.beginToken;
-    }
-    for (
-      ;
-      token != null && token.offset < _declaration.end;
-      token = token.next
-    ) {
-      if (token.isSynthetic || token is CommentToken) continue;
-      if (_isExcluded(token, excluded)) continue;
-      length += 1;
-      if (_isOperand(token)) {
-        operandLexemes.add(token.lexeme);
-      } else {
-        operatorLexemes.add(token.lexeme);
-      }
-    }
-
-    // n: distinct operand lexemes + distinct operator lexemes.
-    final distinct = operandLexemes.length + operatorLexemes.length;
-    if (distinct == 0) return 0;
-    // V = N * log2(n).
-    return length * (math.log(distinct) / math.ln2);
-  }
-
-  /// Records the source ranges of every nested named declaration inside
-  /// [node] (without descending into them — their whole subtree is out).
-  void _collectExcluded(AstNode node, List<SourceRange> out) {
-    for (final child in node.childEntities.whereType<AstNode>()) {
-      if (child is FunctionDeclaration ||
-          child is MethodDeclaration ||
-          child is ConstructorDeclaration ||
-          child is FunctionDeclarationStatement) {
-        out.add(SourceRange(child.offset, child.length));
-      } else {
-        _collectExcluded(child, out);
-      }
-    }
-  }
-
-  static bool _isExcluded(Token token, List<SourceRange> excluded) {
-    for (final range in excluded) {
-      if (token.offset >= range.offset && token.offset < range.end) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /// Operands: identifiers, literals, and the true/false/null keywords.
-  /// Everything else is an operator.
-  static bool _isOperand(Token token) {
-    final type = token.type;
-    return type == TokenType.IDENTIFIER ||
-        type == TokenType.INT ||
-        type == TokenType.INT_WITH_SEPARATORS ||
-        type == TokenType.DOUBLE ||
-        type == TokenType.DOUBLE_WITH_SEPARATORS ||
-        type == TokenType.HEXADECIMAL ||
-        type == TokenType.HEXADECIMAL_WITH_SEPARATORS ||
-        type == TokenType.STRING ||
-        type == Keyword.TRUE ||
-        type == Keyword.FALSE ||
-        type == Keyword.NULL;
   }
 }

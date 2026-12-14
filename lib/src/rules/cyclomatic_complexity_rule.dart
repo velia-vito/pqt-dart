@@ -9,6 +9,7 @@ import 'package:analyzer/source/source_range.dart';
 
 import '../config.dart';
 import '../pqt_config_access.dart';
+import '../support/function_metrics.dart';
 import 'function_scope.dart';
 
 /// Reports functions whose cyclomatic complexity (McCabe: 1 + the number
@@ -33,6 +34,9 @@ import 'function_scope.dart';
 /// Standalone function expressions — the outermost closure not lexically
 /// inside a named function declaration — are measured on their own; the
 /// diagnostic points at the whole expression.
+///
+/// The increment model lives in `lib/src/support/function_metrics.dart`
+/// (shared with the maintainability index — single source of truth).
 class CyclomaticComplexityRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -112,7 +116,7 @@ class _Visitor extends SimpleAstVisitor<void> {
     SourceRange? sourceRange,
   }) {
     if (body == null) return;
-    final score = _Counter().run(body);
+    final score = cyclomaticComplexity(body);
     if (score > limit) {
       if (sourceRange != null) {
         rule.reportAtSourceRange(sourceRange, arguments: [score, limit]);
@@ -121,67 +125,6 @@ class _Visitor extends SimpleAstVisitor<void> {
       } else {
         rule.reportAtNode(node, arguments: [score, limit]);
       }
-    }
-  }
-}
-
-/// Computes McCabe cyclomatic complexity (1 + decisions) of one body.
-class _Counter {
-  int _score = 1;
-
-  int run(AstNode body) {
-    _visit(body);
-    return _score;
-  }
-
-  void _visit(AstNode node) {
-    // Nested named functions are measured independently; their bodies never
-    // contribute to the enclosing function's score.
-    if (node is FunctionDeclaration ||
-        node is MethodDeclaration ||
-        node is ConstructorDeclaration) {
-      return;
-    }
-
-    switch (node) {
-      case IfStatement() ||
-          ForStatement() ||
-          WhileStatement() ||
-          DoStatement() ||
-          CatchClause() ||
-          ConditionalExpression():
-        _score += 1;
-      case SwitchStatement():
-        // One per `case` label (fall-through labels are separate members);
-        // `default` adds nothing. Keyword tokens' `type` is the `Keyword`
-        // constant itself (Keyword extends TokenType).
-        for (final member in node.members) {
-          if (member.keyword.type == Keyword.CASE) _score += 1;
-        }
-      case SwitchExpression():
-        // One per arm; a bare wildcard without a guard is the default arm.
-        for (final switchCase in node.cases) {
-          final guarded = switchCase.guardedPattern;
-          final isDefault =
-              guarded.pattern is WildcardPattern && guarded.whenClause == null;
-          if (!isDefault) _score += 1;
-        }
-      case BinaryExpression():
-        // Every && / || occurrence counts (not run-based), and so does ??;
-        // ??= is an assignment expression and does not. In the V1 view the
-        // canonical LogicalAnd/LogicalOr/IfNull nodes arrive as
-        // BinaryExpression projections, so all three operators surface
-        // here as token types.
-        final type = node.operator.type;
-        if (type == TokenType.AMPERSAND_AMPERSAND ||
-            type == TokenType.BAR_BAR ||
-            type == TokenType.QUESTION_QUESTION) {
-          _score += 1;
-        }
-    }
-
-    for (final child in node.childEntities.whereType<AstNode>()) {
-      _visit(child);
     }
   }
 }
