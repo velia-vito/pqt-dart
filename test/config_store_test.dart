@@ -55,8 +55,12 @@ void main() {
     file.setLastModifiedSync(old);
     expect(store.load(root).config.limit('nesting'), 2);
 
-    // Now change it legitimately: the cache must be invalidated.
+    // Now change it legitimately: the cache must be invalidated. Windows
+    // updates file timestamps at clock-tick granularity (~15.6 ms), so a
+    // natural rewrite inside the same tick can reuse the cached mtime —
+    // set a distinct one explicitly to test the contract deterministically.
     file.writeAsStringSync('gates:\n  nesting:\n    limit: 3\n');
+    file.setLastModifiedSync(old.add(const Duration(seconds: 5)));
     expect(store.load(root).config.limit('nesting'), 3);
   });
 
