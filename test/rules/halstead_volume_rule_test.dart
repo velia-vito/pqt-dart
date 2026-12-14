@@ -77,6 +77,30 @@ int add(int a, int b) {
   }
 
   // ---------------------------------------------------------------------
+  // Fix-forward regression: documented declarations must measure the SAME
+  // volume as undocumented ones. On analyzer 14.7.0 a declaration's
+  // beginToken IS the doc-comment token and its `next` is null, so the
+  // walk must start at firstTokenAfterCommentAndMetadata instead.
+  // ---------------------------------------------------------------------
+
+  void test_documented_function_measures_same_volume() async {
+    _useLimit(57);
+    final source = '''
+/// Adds two numbers.
+///
+/// - [a] and [b] are the operands.
+int add(int a, int b) {
+  return a + b;
+}
+''';
+    // Doc-comment tokens are excluded: identical volume to the
+    // undocumented fixture (N=16, n=12, V ~= 57.36 > 57).
+    await assertDiagnostics(source, [
+      lint(source.indexOf('add(int'), 'add'.length),
+    ]);
+  }
+
+  // ---------------------------------------------------------------------
   // An empty body still has a signature; distinct tokens n >= 1 always
   // (guard against log2(0)).
   //

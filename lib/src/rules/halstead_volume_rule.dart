@@ -17,9 +17,12 @@ import '../pqt_config_access.dart';
 ///
 /// Tokenization semantics:
 ///
-/// * The token stream is the declaration's own span, from
-///   [AstNode.beginToken] through [AstNode.end]. Comment tokens (line,
-///   block, and doc) are excluded.
+/// * The token stream is the declaration's own span, from its first CODE
+///   token ([AnnotatedNode.firstTokenAfterCommentAndMetadata]) through
+///   [AstNode.end]. Doc comments and annotations are excluded — on
+///   analyzer 14.7.0 a documented declaration's [AstNode.beginToken] IS
+///   its doc-comment token (whose `next` is null; comments never join the
+///   main chain), so starting there would measure nothing.
 /// * Tokens of nested *named* functions are excluded — those declarations
 ///   are measured on their own. Closure tokens count toward the enclosing
 ///   function.
@@ -133,8 +136,16 @@ class _Volume {
     final operandLexemes = <String>{};
     final operatorLexemes = <String>{};
 
+    // Start at the first code token: for documented declarations the
+    // beginToken is the doc comment, whose `next` is null.
+    Token? token;
+    if (_declaration is AnnotatedNode) {
+      token = _declaration.firstTokenAfterCommentAndMetadata;
+    } else {
+      token = _declaration.beginToken;
+    }
     for (
-      Token? token = _declaration.beginToken;
+      ;
       token != null && token.offset < _declaration.end;
       token = token.next
     ) {
