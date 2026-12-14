@@ -164,6 +164,31 @@ per-package config semantics. Workspaces (analyzer/workspace) = future concern.
   tokenization, MI 1995 original paper, bool-flag/TODO-density/await-in-loop
   precedent thresholds, labeled-jump cyclomatic convention in Dart tools.
 
+## Analyzer 14.7.0 / Dart 3.15-dev gotchas (verified 2026-12-14, rule implementation)
+
+- `FunctionExpression.parameters` and `MethodDeclaration.parameters` are
+  `FormalParameterList?` (nullable under the V2 AST projection) — rule
+  visitors must null-check before measuring.
+- `ConstructorDeclaration.errorRange`: unnamed constructor → the class-name
+  token only; named constructor → the full `C.name` span (typeName..name).
+  Ideal diagnostic anchor for constructor reports.
+- Named `this._field` initializing formals ARE legal on Dart 3.15-dev; the
+  call site passes the public name (`paths:` for `this._paths`). The old
+  "named parameters may not start with _" assumption is obsolete for this.
+- Dart grammar: optional-positional `[...]` and named `{...}` parameters
+  CANNOT mix in one formal-parameter list (empirically: expected_token error)
+  — test fixtures must not combine them.
+- Non-nullable optional-positional parameters need an explicit default
+  (`[int b]` → built-in `missing_default_value_for_parameter`); rule fixtures
+  must use `[int b = 2]` or `int? b`.
+- Swapping rule instances inside tests: `Registry.ruleRegistry.registerLintRule
+  (rule)` (import `package:analyzer/src/lint/registry.dart` +
+  `// ignore: implementation_imports`) re-registers under the same rule name —
+  enables per-test custom config without touching analysis options.
+- `Declaration.declaredFragment?.element` resolves the declared element
+  (e.g. `ConstructorFragment.element`) — used for cognitive-complexity
+  recursion detection (`identifier.element == own element`).
+
 ## Open questions
 
 - User fragment "also for local AI, I mean something like" — unclear; ask user

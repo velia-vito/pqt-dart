@@ -1,0 +1,8 @@
+# Test files inherit the repository's analysis options, with one relaxation:
+# test_reflective_loader requires `test_`-prefixed (snake_case) method names,
+# which the non-constant-identifier-names lint would otherwise reject.
+include: ../analysis_options.yaml
+
+linter:
+  rules:
+    non_constant_identifier_names: false

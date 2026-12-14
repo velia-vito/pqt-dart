@@ -1,0 +1,6 @@
+# Consumer-side enablement of the plugin (top-level `plugins` section).
+# `path` may be relative (resolved by the analysis server), absolute, or a
+# pub/git version constraint.
+plugins:
+  pqt_dart:
+    path: ../

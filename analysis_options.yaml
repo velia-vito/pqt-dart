@@ -1,0 +1,2 @@
+# Official Dart lints for the pqt_dart package itself.
+include: package:lints/recommended.yaml

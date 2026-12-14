@@ -1,0 +1,195 @@
+import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
+import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
+import 'package:pqt_dart/src/config.dart';
+import 'package:pqt_dart/src/rules/argument_count_rule.dart';
+import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+void main() {
+  defineReflectiveSuite(() {
+    defineReflectiveTests(ArgumentCountRuleTest);
+  });
+}
+
+/// Builds a config that sets only the argument_count limit.
+PqtConfig argumentConfigWithLimit(int limit) => PqtConfig.parseYaml('''
+gates:
+  argument_count:
+    limit: $limit
+''');
+
+/// Builds a config that disables the argument_count gate.
+PqtConfig argumentConfigDisabled() => PqtConfig.parseYaml('''
+gates:
+  argument_count:
+    enabled: false
+''');
+
+@reflectiveTest
+class ArgumentCountRuleTest extends AnalysisRuleTest {
+  @override
+  void setUp() {
+    rule = ArgumentCountRule();
+    super.setUp();
+  }
+
+  /// Swaps the registered rule instance so a test can run with a custom
+  /// config while keeping the same rule name (and analysis options).
+  void _useRule(ArgumentCountRule rule) {
+    this.rule = rule;
+    Registry.ruleRegistry.registerLintRule(rule);
+  }
+
+  void _useLimit(int limit) =>
+      _useRule(ArgumentCountRule(argumentConfigWithLimit(limit)));
+
+  // ---------------------------------------------------------------------
+  // Default limit (5)
+  // ---------------------------------------------------------------------
+
+  void test_five_parameters_are_clean_at_default_limit() async {
+    await assertNoDiagnostics('''
+void alpha(int a, int b, int c, int d, int e) {}
+''');
+  }
+
+  void test_six_parameters_violate_default_limit() async {
+    final source = '''
+void beta(int a, int b, int c, int d, int e, int f) {}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('beta'), 'beta'.length),
+    ]);
+  }
+
+  // ---------------------------------------------------------------------
+  // Boundary semantics at a low limit
+  // ---------------------------------------------------------------------
+
+  void test_two_parameters_are_clean_at_limit_two() async {
+    _useLimit(2);
+    await assertNoDiagnostics('''
+void gamma(int a, int b) {}
+''');
+  }
+
+  void test_three_parameters_exceed_limit_two() async {
+    _useLimit(2);
+    final source = '''
+void delta(int a, int b, int c) {}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('delta'), 'delta'.length),
+    ]);
+  }
+
+  // ---------------------------------------------------------------------
+  // Increment semantics: every formal-parameter kind counts
+  // ---------------------------------------------------------------------
+
+  void test_optional_positional_parameters_count() async {
+    _useLimit(1);
+    final source = '''
+void epsilon(int a, [int b = 2]) {}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('epsilon'), 'epsilon'.length),
+    ]);
+  }
+
+  void test_named_parameters_count() async {
+    _useLimit(1);
+    final source = '''
+void zeta(int a, {int b = 1}) {}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('zeta'), 'zeta'.length),
+    ]);
+  }
+
+  void test_mixed_parameter_kinds_are_counted_together() async {
+    _useLimit(3);
+    // 1 required + 3 optional positional = 4 -> exceeds 3. Dart forbids
+    // mixing optional-positional and named parameters in one signature, so
+    // this fixture mixes the positional kinds; named parameters are covered
+    // by test_named_parameters_count above.
+    final source = '''
+void eta(int a, [int b = 1, int c = 2, int d = 3]) {}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('eta'), 'eta'.length),
+    ]);
+  }
+
+  void test_property_accessors_never_report() async {
+    _useLimit(1);
+    // A getter has no formal parameters; a setter's single value parameter
+    // is exactly at limit 1.
+    await assertNoDiagnostics('''
+int get alpha => 1;
+
+set beta(int value) {}
+''');
+  }
+
+  // ---------------------------------------------------------------------
+  // Where the rule reports
+  // ---------------------------------------------------------------------
+
+  void test_methods_and_constructors_are_measured() async {
+    _useLimit(1);
+    final source = '''
+class iota {
+  iota(int a, int b) {}
+
+  void kappa(int a, int b) {}
+}
+''';
+    // The unnamed constructor reports at its name — which is the class name
+    // — so search for 'iota(' to avoid matching 'class iota'.
+    await assertDiagnostics(source, [
+      lint(source.indexOf('iota('), 'iota'.length),
+      lint(source.indexOf('kappa'), 'kappa'.length),
+    ]);
+  }
+
+  void test_named_constructor_reports_at_full_name() async {
+    _useLimit(1);
+    final source = '''
+class lambda {
+  lambda.named(int a, int b) {}
+}
+''';
+    // A named constructor reports at the full 'lambda.named' name.
+    await assertDiagnostics(source, [
+      lint(source.indexOf('lambda.named'), 'lambda.named'.length),
+    ]);
+  }
+
+  void test_nested_named_functions_are_measured_independently() async {
+    _useLimit(1);
+    // The outer function has 1 parameter (clean at limit 1); the nested
+    // named function has 2 (violation). Only the inner one reports.
+    final source = '''
+void mu(int a) {
+  void inner(int a, int b) {}
+  inner(a, 0);
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('inner'), 'inner'.length),
+    ]);
+  }
+
+  // ---------------------------------------------------------------------
+  // Config toggle
+  // ---------------------------------------------------------------------
+
+  void test_disabled_gate_reports_nothing() async {
+    _useRule(ArgumentCountRule(argumentConfigDisabled()));
+    // 7 parameters would violate the default limit of 5 if enabled.
+    final source = '''
+void nu(int a, int b, int c, int d, int e, int f, int g) {}
+''';
+    await assertNoDiagnostics(source);
+  }
+}

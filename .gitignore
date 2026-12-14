@@ -1,11 +1,12 @@
-# Dart / pub
+# https://dart.dev/guides/packages#what-not-to-commit
 .dart_tool/
 .packages
-build/
 pubspec.lock
+build/
+doc/api/
 
-# pqt_dart global-duplication cache (Phase 4)
+# pqt_dart runtime cache (created when dogfooding / analyzing this repo)
 .pqt-cache/
 
-# Transient spike probe log (evidence recorded in .opencode/PROGRESS.md)
-.opencode/spike-context.log
+# example fixture project
+example/pubspec.lock

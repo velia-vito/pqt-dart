@@ -1,0 +1,106 @@
+import 'package:analyzer/analysis_rule/analysis_rule.dart';
+import 'package:analyzer/analysis_rule/rule_context.dart';
+import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/error/error.dart';
+import 'package:analyzer/source/source_range.dart';
+
+import '../config.dart';
+import '../pqt_config_access.dart';
+
+/// Reports functions whose total formal-parameter count — required, optional
+/// positional, and named — exceeds the configured limit
+/// (`argument_count.limit`, default 5).
+///
+/// Getters and setters never report: a getter has no formal parameters and a
+/// setter's single value parameter sits exactly at any limit ≥ 1. Nested
+/// named functions are measured independently.
+class ArgumentCountRule extends AnalysisRule {
+  /// The diagnostic code reported by this rule.
+  static const LintCode code = LintCode(
+    'pqt_argument_count',
+    'Function declares {0} parameters, exceeding the limit of {1}.',
+    correctionMessage:
+        'Group related parameters into a parameter object, or split the '
+        'function.',
+    severity: DiagnosticSeverity.WARNING,
+  );
+
+  final PqtConfig? _config;
+
+  /// Creates the rule.
+  ///
+  /// When the optional config argument is omitted, the project's
+  /// `pqt_dart.yaml` is consulted at analysis time. The argument is positional
+  /// so the private field can use an initializing formal (named parameters may
+  /// not start with `_`).
+  ArgumentCountRule([this._config])
+    : super(
+        name: 'pqt_argument_count',
+        description: 'Positional + named parameters per function.',
+      );
+
+  @override
+  DiagnosticCode get diagnosticCode => code;
+
+  @override
+  void registerNodeProcessors(
+    RuleVisitorRegistry registry,
+    RuleContext context,
+  ) {
+    final config = _config ?? pqtConfigFor(context);
+    if (!config.isEnabled('argument_count')) return;
+    final limit = config.limit('argument_count')!;
+    final visitor = _Visitor(this, limit);
+    registry.addFunctionDeclaration(this, visitor);
+    registry.addMethodDeclaration(this, visitor);
+    registry.addConstructorDeclaration(this, visitor);
+  }
+}
+
+class _Visitor extends SimpleAstVisitor<void> {
+  final ArgumentCountRule rule;
+  final int limit;
+
+  _Visitor(this.rule, this.limit);
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    _measure(node.functionExpression.parameters, nameToken: node.name);
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    _measure(node.parameters, nameToken: node.name);
+  }
+
+  @override
+  void visitConstructorDeclaration(ConstructorDeclaration node) {
+    // An unnamed constructor's `name` is null (its name is the class name);
+    // `errorRange` marks the constructor's name for both named and unnamed
+    // forms, so the diagnostic always points at the declaration's name.
+    _measure(node.parameters, sourceRange: node.errorRange);
+  }
+
+  void _measure(
+    FormalParameterList? parameters, {
+    Token? nameToken,
+    SourceRange? sourceRange,
+  }) {
+    // `parameters` is nullable on function/method expressions in the V2 AST
+    // projection; valid code always has a list, so a null means malformed
+    // source and there is nothing to measure.
+    if (parameters == null) return;
+    final count = parameters.parameters.length;
+    if (count <= limit) return;
+    if (sourceRange != null) {
+      rule.reportAtSourceRange(sourceRange, arguments: [count, limit]);
+    } else if (nameToken != null && !nameToken.isSynthetic) {
+      rule.reportAtToken(nameToken, arguments: [count, limit]);
+    } else {
+      rule.reportAtNode(parameters, arguments: [count, limit]);
+    }
+  }
+}
