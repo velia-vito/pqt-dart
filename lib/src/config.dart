@@ -36,7 +36,9 @@ class PqtConfigException implements Exception {
 ///
 /// Numeric gates fire when the metric EXCEEDS the limit — except
 /// `maintainability_index`, where a high index is good and the gate fires
-/// BELOW the limit (default 40).
+/// BELOW the limit (default 40). `await_in_loop` and `swallowed_errors`
+/// additionally accept `limit: 0` (fire on any occurrence); every other
+/// numeric gate requires a positive limit.
 class PqtConfig {
   /// Every known gate name.
   static const Set<String> gateNames = <String>{
@@ -55,6 +57,8 @@ class PqtConfig {
     'response_for_class',
     'flag_arguments',
     'debt_markers',
+    'await_in_loop',
+    'swallowed_errors',
     'duplication',
   };
 
@@ -73,6 +77,16 @@ class PqtConfig {
     'response_for_class': 50,
     'flag_arguments': 1,
     'debt_markers': 10,
+    'await_in_loop': 0,
+    'swallowed_errors': 0,
+  };
+
+  /// Gates whose limit may be zero: they fire when the count EXCEEDS the
+  /// limit, so 0 means "fire on any occurrence". Every other numeric gate
+  /// requires a positive limit.
+  static const Set<String> _zeroAllowedGates = <String>{
+    'await_in_loop',
+    'swallowed_errors',
   };
 
   static const _defaultDuplicationLimitPercent = 5.0;
@@ -203,11 +217,17 @@ class PqtConfig {
                   }
                   enabledValue = specEntry.value as bool;
                 case 'limit':
-                  limitValue = _positiveInt(
-                    specEntry.value,
-                    'gates.$gate.limit',
-                    where,
-                  );
+                  limitValue = _zeroAllowedGates.contains(gate)
+                      ? _nonNegativeInt(
+                          specEntry.value,
+                          'gates.$gate.limit',
+                          where,
+                        )
+                      : _positiveInt(
+                          specEntry.value,
+                          'gates.$gate.limit',
+                          where,
+                        );
                 case 'check_private':
                   if (specEntry.value is! bool) {
                     throw PqtConfigException(
@@ -267,6 +287,15 @@ class PqtConfig {
   static int _positiveInt(dynamic value, String key, String where) {
     if (value is! int || value <= 0) {
       throw PqtConfigException('$key in $where must be a positive integer');
+    }
+    return value;
+  }
+
+  static int _nonNegativeInt(dynamic value, String key, String where) {
+    if (value is! int || value < 0) {
+      throw PqtConfigException(
+        '$key in $where must be zero or a positive integer',
+      );
     }
     return value;
   }

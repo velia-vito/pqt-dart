@@ -17,6 +17,8 @@ void main() {
       expect(c.limit('response_for_class'), 50);
       expect(c.limit('flag_arguments'), 1);
       expect(c.limit('debt_markers'), 10);
+      expect(c.limit('await_in_loop'), 0);
+      expect(c.limit('swallowed_errors'), 0);
       expect(c.limit('call_nesting'), 4);
       expect(c.limit('nesting'), 4);
       expect(c.limit('sloc'), 1000);
@@ -65,6 +67,8 @@ void main() {
         'response_for_class',
         'flag_arguments',
         'debt_markers',
+        'await_in_loop',
+        'swallowed_errors',
         'duplication',
       });
     });
@@ -116,6 +120,10 @@ gates:
     limit: 3
   debt_markers:
     limit: 2
+  await_in_loop:
+    limit: 2
+  swallowed_errors:
+    limit: 1
   duplication:
     enabled: true
     limit_percent: 2.5
@@ -138,6 +146,8 @@ gates:
       expect(c.limit('response_for_class'), 60);
       expect(c.limit('flag_arguments'), 3);
       expect(c.limit('debt_markers'), 2);
+      expect(c.limit('await_in_loop'), 2);
+      expect(c.limit('swallowed_errors'), 1);
       expect(c.duplicationLimitPercent, 2.5);
       expect(c.duplicationMinTokens, 70);
     });
@@ -214,6 +224,27 @@ gates:
           reason: 'limit: $value must be rejected',
         );
       }
+    });
+
+    test('zero limits are accepted by count-above-zero gates', () {
+      final ok = PqtConfig.parseYaml('''
+gates:
+  await_in_loop:
+    limit: 0
+  swallowed_errors:
+    limit: 0
+''');
+      expect(ok.limit('await_in_loop'), 0);
+      expect(ok.limit('swallowed_errors'), 0);
+      expect(
+        () => PqtConfig.parseYaml('''
+gates:
+  await_in_loop:
+    limit: -1
+'''),
+        throwsA(isA<PqtConfigException>()),
+        reason: 'negative limits stay rejected even for zero-allowed gates',
+      );
     });
 
     test('non-integer limits are rejected', () {
