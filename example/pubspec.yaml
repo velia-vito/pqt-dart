@@ -1,6 +1,0 @@
-name: pqt_dart_example
-description: Fixture project proving pqt_dart integrates with dart analyze.
-version: 0.1.0
-publish_to: none
-environment:
-  sdk: ^3.13.0

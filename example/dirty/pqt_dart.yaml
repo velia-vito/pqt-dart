@@ -1,0 +1,9 @@
+# Per-project gate tuning for the dirty fixture: small limits that make the
+# fired gates trip with minimal, predictable fixture code.
+gates:
+  debt_markers:
+    limit: 2
+  duplication:
+    min_tokens: 10
+  response_for_class:
+    limit: 3

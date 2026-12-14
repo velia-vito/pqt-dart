@@ -1,0 +1,7 @@
+name: pqt_dart_example_clean
+description: Clean consumer fixture — analyzes exit-0 under every pqt_dart gate.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.0

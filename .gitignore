@@ -5,8 +5,6 @@ pubspec.lock
 build/
 doc/api/
 
-# pqt_dart runtime cache (created when dogfooding / analyzing this repo)
+# pqt_dart runtime cache (created when dogfooding / analyzing this repo;
+# also created inside example/dirty + example/clean by the integration runs)
 .pqt-cache/
-
-# example fixture project
-example/pubspec.lock

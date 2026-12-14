@@ -1,0 +1,5 @@
+# Consumer-side enablement of the plugin (top-level `plugins` section).
+# `path` is relative to THIS file: example/dirty/../../ = the repo root.
+plugins:
+  pqt_dart:
+    path: ../../

@@ -1,0 +1,7 @@
+name: pqt_dart_example_dirty
+description: Dirty consumer fixture — trips a curated set of pqt_dart gates.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
