@@ -11,6 +11,7 @@ import 'rules/coupling_rule.dart';
 import 'rules/cyclomatic_complexity_rule.dart';
 import 'rules/debt_markers_rule.dart';
 import 'rules/doc_comment_rule.dart';
+import 'rules/duplication_rule.dart';
 import 'rules/flag_arguments_rule.dart';
 import 'rules/halstead_volume_rule.dart';
 import 'rules/maintainability_index_rule.dart';
@@ -36,6 +37,7 @@ class PqtDartPlugin extends Plugin {
     registry.registerWarningRule(CyclomaticComplexityRule());
     registry.registerWarningRule(DebtMarkersRule());
     registry.registerWarningRule(DocCommentRule());
+    registry.registerWarningRule(DuplicationRule());
     registry.registerWarningRule(FlagArgumentsRule());
     registry.registerWarningRule(HalsteadVolumeRule());
     registry.registerWarningRule(MaintainabilityIndexRule());
