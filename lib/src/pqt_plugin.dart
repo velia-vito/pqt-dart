@@ -5,8 +5,10 @@ import 'rules/argument_count_rule.dart';
 import 'rules/call_nesting_rule.dart';
 import 'rules/cognitive_complexity_rule.dart';
 import 'rules/cyclomatic_complexity_rule.dart';
+import 'rules/doc_comment_rule.dart';
 import 'rules/halstead_volume_rule.dart';
 import 'rules/nesting_rule.dart';
+import 'rules/sloc_rule.dart';
 import 'rules/statement_count_rule.dart';
 
 /// The [Plugin] implementation that registers every pqt_dart gate.
@@ -20,8 +22,10 @@ class PqtDartPlugin extends Plugin {
     registry.registerWarningRule(CallNestingRule());
     registry.registerWarningRule(CognitiveComplexityRule());
     registry.registerWarningRule(CyclomaticComplexityRule());
+    registry.registerWarningRule(DocCommentRule());
     registry.registerWarningRule(HalsteadVolumeRule());
     registry.registerWarningRule(NestingRule());
+    registry.registerWarningRule(SlocRule());
     registry.registerWarningRule(StatementCountRule());
   }
 }

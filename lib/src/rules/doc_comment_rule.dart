@@ -1,0 +1,391 @@
+import 'package:analyzer/analysis_rule/analysis_rule.dart';
+import 'package:analyzer/analysis_rule/rule_context.dart';
+import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/error/error.dart';
+
+import '../config.dart';
+import '../pqt_config_access.dart';
+
+/// Enforces the doc-comment quality gate (delta-only: the checks existing
+/// lints do not cover).
+///
+/// Two checks:
+///
+/// * **Adjacency** (always on): whenever a declaration has an associated
+///   doc comment, it must be the *last comment immediately above* the
+///   declaration. A blank line or an intervening comment between the doc
+///   and the declaration violates the gate. Annotations are not comments:
+///   the doc must be adjacent to the declaration's metadata (or to the
+///   code when there is no metadata), so
+///
+///   ```dart
+///   /// Doc.
+///   @Ann()
+///   void f() {}
+///   ```
+///
+///   is clean, while a blank line or a `// note` between the doc and the
+///   declaration is not. This check applies to private and public
+///   declarations alike and is independent of `check_private`.
+///
+/// * **Existence** (gated by `doc_comment.check_private`, default true):
+///   private or local declarations require an associated doc comment.
+///   "Private" means the declaration's name starts with `_`, or it is a
+///   member of a private class/enum/mixin/extension, or (for formal
+///   parameters) the enclosing named declaration is private or local.
+///   Local declarations (function-body-local functions and anything
+///   enclosed in them) always count. Public existence is delegated to
+///   `public_member_api_docs` and comment style to
+///   `slash_for_doc_comments` — this rule stays out of both.
+///
+/// Scope: every declaration kind that supports doc comments — functions
+/// (top-level and local), methods (including getters, setters and
+/// operators), constructors, fields, top-level variables, classes, enums,
+/// enums constants, mixins, extensions, typedefs, and formal parameters
+/// (regular, field-formal and super). Extension types participate in the
+/// adjacency check only: their name API is not stable enough to identify
+/// a private name reliably. A field or top-level variable list is judged
+/// (and reported) by its first variable.
+class DocCommentRule extends AnalysisRule {
+  /// The diagnostic code reported by this rule.
+  static const LintCode code = LintCode(
+    'pqt_doc_comment',
+    'Doc comment violation: {0}.',
+    correctionMessage:
+        'Add a doc comment directly above the declaration, or adjust the '
+        'doc_comment gate.',
+    severity: DiagnosticSeverity.WARNING,
+  );
+
+  final PqtConfig? _config;
+
+  /// Creates the rule.
+  ///
+  /// When the optional config argument is omitted, the project's
+  /// `pqt_dart.yaml` is consulted at analysis time. The argument is
+  /// positional so the private field can use an initializing formal.
+  DocCommentRule([this._config])
+    : super(
+        name: 'pqt_doc_comment',
+        description: 'Doc comment adjacency and presence.',
+      );
+
+  @override
+  DiagnosticCode get diagnosticCode => code;
+
+  @override
+  void registerNodeProcessors(
+    RuleVisitorRegistry registry,
+    RuleContext context,
+  ) {
+    final config = _config ?? pqtConfigFor(context);
+    if (!config.isEnabled('doc_comment')) return;
+    final visitor = _Visitor(this, config.checkPrivateDocs, context);
+    registry.addFunctionDeclaration(this, visitor);
+    registry.addMethodDeclaration(this, visitor);
+    registry.addConstructorDeclaration(this, visitor);
+    registry.addClassDeclaration(this, visitor);
+    registry.addEnumDeclaration(this, visitor);
+    registry.addMixinDeclaration(this, visitor);
+    registry.addExtensionDeclaration(this, visitor);
+    registry.addExtensionTypeDeclaration(this, visitor);
+    registry.addClassTypeAlias(this, visitor);
+    registry.addGenericTypeAlias(this, visitor);
+    registry.addFunctionTypeAlias(this, visitor);
+    registry.addEnumConstantDeclaration(this, visitor);
+    registry.addTopLevelVariableDeclaration(this, visitor);
+    registry.addFieldDeclaration(this, visitor);
+    registry.addRegularFormalParameter(this, visitor);
+    registry.addFieldFormalParameter(this, visitor);
+    registry.addSuperFormalParameter(this, visitor);
+  }
+}
+
+class _Visitor extends SimpleAstVisitor<void> {
+  final DocCommentRule rule;
+  final bool checkPrivateDocs;
+  final RuleContext context;
+
+  _Visitor(this.rule, this.checkPrivateDocs, this.context);
+
+  // -------------------------------------------------------------------
+  // Dispatch: one entry point per declaration kind.
+  // -------------------------------------------------------------------
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    if (node.parent is FunctionDeclarationStatement) {
+      _checkLocalFunction(node);
+      return;
+    }
+    _check(node);
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) => _check(node);
+
+  @override
+  void visitConstructorDeclaration(ConstructorDeclaration node) => _check(node);
+
+  @override
+  void visitClassDeclaration(ClassDeclaration node) => _check(node);
+
+  @override
+  void visitEnumDeclaration(EnumDeclaration node) => _check(node);
+
+  @override
+  void visitMixinDeclaration(MixinDeclaration node) => _check(node);
+
+  @override
+  void visitExtensionDeclaration(ExtensionDeclaration node) => _check(node);
+
+  @override
+  void visitExtensionTypeDeclaration(ExtensionTypeDeclaration node) =>
+      _check(node);
+
+  @override
+  void visitClassTypeAlias(ClassTypeAlias node) => _check(node);
+
+  @override
+  void visitGenericTypeAlias(GenericTypeAlias node) => _check(node);
+
+  @override
+  void visitFunctionTypeAlias(FunctionTypeAlias node) => _check(node);
+
+  @override
+  void visitEnumConstantDeclaration(EnumConstantDeclaration node) =>
+      _check(node);
+
+  @override
+  void visitTopLevelVariableDeclaration(TopLevelVariableDeclaration node) =>
+      _check(node);
+
+  @override
+  void visitFieldDeclaration(FieldDeclaration node) => _check(node);
+
+  @override
+  void visitRegularFormalParameter(RegularFormalParameter node) =>
+      _checkParameter(node);
+
+  @override
+  void visitFieldFormalParameter(FieldFormalParameter node) =>
+      _checkParameter(node);
+
+  @override
+  void visitSuperFormalParameter(SuperFormalParameter node) =>
+      _checkParameter(node);
+
+  // -------------------------------------------------------------------
+  // The two checks.
+  // -------------------------------------------------------------------
+
+  void _check(AnnotatedNode node) {
+    final doc = node.documentationComment;
+    if (doc != null) {
+      // Adjacency applies regardless of check_private.
+      if (!_isAdjacentGap(doc.tokens.last.end, _targetOffset(node))) {
+        _report(
+          node,
+          'a doc comment must be the last comment directly above the '
+          'declaration',
+        );
+      }
+      return;
+    }
+    if (!checkPrivateDocs) return;
+    if (_isPrivate(node)) {
+      _report(node, 'a private declaration has no doc comment');
+    }
+  }
+
+  /// Local functions (function-body declarations) never get their doc
+  /// comment associated on analyzer 14.7.0 (`documentationComment` is
+  /// null even for an adjacent doc), but the doc comment IS reachable
+  /// from the first code token's `precedingComments` chain. A doc-style
+  /// head means "documented" (adjacency still checked); anything else
+  /// (plain comment or no comment) means "undocumented".
+  void _checkLocalFunction(FunctionDeclaration node) {
+    final code = node.firstTokenAfterCommentAndMetadata;
+    final head = code.precedingComments;
+    if (head != null && _isDocStyle(head)) {
+      if (!_isAdjacentGap(head.end, _targetOffset(node))) {
+        _report(
+          node,
+          'a doc comment must be the last comment directly above the '
+          'declaration',
+        );
+      }
+      return;
+    }
+    if (!checkPrivateDocs) return;
+    _report(node, 'a private declaration has no doc comment');
+  }
+
+  void _checkParameter(AnnotatedNode node) {
+    final doc = node.documentationComment;
+    if (doc != null) {
+      if (!_isAdjacentGap(doc.tokens.last.end, _targetOffset(node))) {
+        _report(
+          node,
+          'a doc comment must be the last comment directly above the '
+          'declaration',
+        );
+      }
+      return;
+    }
+    if (!checkPrivateDocs) return;
+    final name = _nameToken(node);
+    if (name != null && name.lexeme.startsWith('_')) {
+      _report(node, 'a private declaration has no doc comment');
+      return;
+    }
+    // Parameters of private or local functions are private API too.
+    final enclosing = _enclosingNamedDeclaration(node);
+    if (enclosing != null &&
+        ((enclosing is FunctionDeclaration && _isLocalFunction(enclosing)) ||
+            _isPrivate(enclosing))) {
+      _report(node, 'a private declaration has no doc comment');
+    }
+  }
+
+  /// The offset the doc comment must be adjacent to: the first metadata
+  /// token when present, else the first code token.
+  static int _targetOffset(AnnotatedNode node) {
+    final metadata = node.metadata;
+    return metadata.isNotEmpty
+        ? metadata.first.offset
+        : node.firstTokenAfterCommentAndMetadata.offset;
+  }
+
+  static bool _isDocStyle(Token token) {
+    final lexeme = token.lexeme;
+    return lexeme.startsWith('///') || lexeme.startsWith('/**');
+  }
+
+  /// Whether a doc comment ending at [docEnd] is the last comment
+  /// directly above the declaration target at [targetOffset].
+  ///
+  /// Everything between the two is whitespace or comments (strings
+  /// cannot occur there), so scanning the gap text for comment markers
+  /// is exact. A blank line shows up as two newlines. Fails open when
+  /// the unit content is unavailable.
+  bool _isAdjacentGap(int docEnd, int targetOffset) {
+    final content = context.currentUnit?.content;
+    if (content == null) return true;
+    if (docEnd > targetOffset) return true;
+    final gap = content.substring(docEnd, targetOffset);
+    if (gap.contains('//') || gap.contains('/*')) return false;
+    var newlines = 0;
+    for (var i = 0; i < gap.length; i++) {
+      if (gap.codeUnitAt(i) == 0x0A) {
+        newlines++;
+        if (newlines > 1) return false;
+      }
+    }
+    return true;
+  }
+
+  // -------------------------------------------------------------------
+  // Privacy and reporting helpers.
+  // -------------------------------------------------------------------
+
+  bool _isPrivate(AnnotatedNode node) {
+    // An unnamed constructor is private exactly when its class is.
+    if (node is ConstructorDeclaration && node.name == null) {
+      final owner = _declaringType(node.parent);
+      return owner is ClassDeclaration &&
+          owner.namePart.typeName.lexeme.startsWith('_');
+    }
+    final name = _nameToken(node);
+    if (name == null) return false;
+    if (name.lexeme.startsWith('_')) return true;
+    // Members of a private class/enum/mixin/extension are private API.
+    // Members hang off a ClassBody, so look through it.
+    final owner = _declaringType(node.parent);
+    if (owner is ClassDeclaration ||
+        owner is EnumDeclaration ||
+        owner is MixinDeclaration ||
+        owner is ExtensionDeclaration) {
+      final ownerName = _nameToken(owner);
+      if (ownerName != null && ownerName.lexeme.startsWith('_')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// The class-like declaration that owns [parent] (looking through a
+  /// [ClassBody], which is the direct parent of class members).
+  static AstNode? _declaringType(AstNode? parent) {
+    if (parent is ClassBody) return parent.parent;
+    return parent;
+  }
+
+  static bool _isLocalFunction(FunctionDeclaration node) =>
+      node.parent is FunctionDeclarationStatement;
+
+  /// The nearest enclosing named function/method/constructor declaration.
+  static AnnotatedNode? _enclosingNamedDeclaration(AnnotatedNode node) {
+    AstNode? current = node;
+    while (true) {
+      final parent = current?.parent;
+      if (parent == null) return null;
+      if (parent is MethodDeclaration ||
+          parent is FunctionDeclaration ||
+          parent is ConstructorDeclaration) {
+        // All three are AnnotatedNodes; the cast keeps the walk going
+        // without relying on disjunct promotion.
+        return parent as AnnotatedNode;
+      }
+      current = parent;
+    }
+  }
+
+  /// The name token that identifies [node] for privacy checks, or `null`
+  /// when the kind has no single name (fields and variable lists use
+  /// their first variable; extension types have no stable name API).
+  static Token? _nameToken(AstNode? node) {
+    return switch (node) {
+      FunctionDeclaration(:final name) => name,
+      MethodDeclaration(:final name) => name,
+      ConstructorDeclaration(:final name) => name,
+      ClassDeclaration(:final namePart) => namePart.typeName,
+      EnumDeclaration(:final namePart) => namePart.typeName,
+      MixinDeclaration(:final name) => name,
+      ExtensionDeclaration(:final name) => name,
+      ClassTypeAlias(:final name) => name,
+      GenericTypeAlias(:final name) => name,
+      FunctionTypeAlias(:final name) => name,
+      EnumConstantDeclaration(:final name) => name,
+      RegularFormalParameter(:final name) => name,
+      FieldFormalParameter(:final name) => name,
+      SuperFormalParameter(:final name) => name,
+      FieldDeclaration(:final fields) when fields.variables.isNotEmpty =>
+        fields.variables.first.name,
+      TopLevelVariableDeclaration(:final variables)
+          when variables.variables.isNotEmpty =>
+        variables.variables.first.name,
+      _ => null,
+    };
+  }
+
+  void _report(AnnotatedNode node, String reason) {
+    // Unnamed and named constructors both mark their name position with
+    // `errorRange` (the class name, and the full `C.name` respectively).
+    if (node is ConstructorDeclaration) {
+      rule.reportAtSourceRange(node.errorRange, arguments: [reason]);
+      return;
+    }
+    final name = _nameToken(node);
+    if (name != null && !name.isSynthetic) {
+      rule.reportAtToken(name, arguments: [reason]);
+    } else {
+      // Extension types (and any other kind without a name token) report
+      // at the declaration itself.
+      rule.reportAtNode(node, arguments: [reason]);
+    }
+  }
+}
