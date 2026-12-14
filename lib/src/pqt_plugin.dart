@@ -2,8 +2,10 @@ import 'package:analysis_server_plugin/plugin.dart';
 import 'package:analysis_server_plugin/registry.dart';
 
 import 'rules/argument_count_rule.dart';
+import 'rules/call_nesting_rule.dart';
 import 'rules/cognitive_complexity_rule.dart';
 import 'rules/cyclomatic_complexity_rule.dart';
+import 'rules/halstead_volume_rule.dart';
 import 'rules/nesting_rule.dart';
 import 'rules/statement_count_rule.dart';
 
@@ -15,8 +17,10 @@ class PqtDartPlugin extends Plugin {
   @override
   void register(PluginRegistry registry) {
     registry.registerWarningRule(ArgumentCountRule());
+    registry.registerWarningRule(CallNestingRule());
     registry.registerWarningRule(CognitiveComplexityRule());
     registry.registerWarningRule(CyclomaticComplexityRule());
+    registry.registerWarningRule(HalsteadVolumeRule());
     registry.registerWarningRule(NestingRule());
     registry.registerWarningRule(StatementCountRule());
   }
