@@ -1,0 +1,246 @@
+import 'package:analyzer/analysis_rule/analysis_rule.dart';
+import 'package:analyzer/analysis_rule/rule_context.dart';
+import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/error/error.dart';
+
+import '../config.dart';
+import '../pqt_config_access.dart';
+
+/// Reports class-like declarations whose LCOM4 (Hitz & Montazeri 1995)
+/// exceeds the configured limit (`class_cohesion.limit`, default 2).
+///
+/// LCOM4 semantics (PLAN §4, literal): the graph's nodes are the
+/// declaration's OWN methods; two methods are connected when they access
+/// the SAME instance field of the declaration. LCOM4 is the number of
+/// connected components; a method accessing no instance field is an
+/// isolated node. 1 = fully cohesive. The gate fires when the component
+/// count exceeds the limit.
+///
+/// Methods are the declaration's declared methods -- getters, setters,
+/// operators and statics included; constructors are not methods and are
+/// excluded. Enum constants are not instance fields. Field initializers
+/// and constructor bodies contribute nothing (they are not methods).
+///
+/// Field-access detection (analyzer 14.7.0 resolution facts, NOTES.md):
+/// qualified member WRITES resolve to `null` and READS to a getter
+/// element, so accesses are detected by NAME, guarded by the receiver's
+/// static type:
+///
+/// * Bare identifiers count when they do not resolve to a local variable,
+///   parameter or function (shadowing) and the name matches an own
+///   instance field.
+/// * `prefix.name` and `target.name` count when the receiver's static
+///   type is the declaration itself; `super.name` never counts (inherited
+///   fields belong to the superclass's cohesion).
+/// * Static fields and enum constants never count (instance fields only).
+///
+/// A receiver typed as a supertype (dynamic dispatch) is not counted --
+/// documented limitation. The walk covers method bodies and nested
+/// functions (their accesses belong to the enclosing method). A nested
+/// class-like declaration, should one ever appear, is measured on its own.
+///
+/// Report location: the class/enum/mixin/extension name token (anonymous
+/// extensions: the whole node).
+class ClassCohesionRule extends AnalysisRule {
+  /// The diagnostic code reported by this rule.
+  static const LintCode code = LintCode(
+    'pqt_class_cohesion',
+    'Declaration methods form {0} connected components (LCOM4), '
+        'exceeding the limit of {1}.',
+    correctionMessage:
+        'Group methods that share instance fields, or split the '
+        'declaration into smaller ones.',
+    severity: DiagnosticSeverity.WARNING,
+  );
+
+  final PqtConfig? _config;
+
+  /// Creates the rule.
+  ///
+  /// When the optional config argument is omitted, the project's
+  /// `pqt_dart.yaml` is consulted at analysis time. The argument is
+  /// positional so the private field can use an initializing formal.
+  ClassCohesionRule([this._config])
+    : super(
+        name: 'pqt_class_cohesion',
+        description: 'LCOM4 connected components of methods per declaration.',
+      );
+
+  @override
+  DiagnosticCode get diagnosticCode => code;
+
+  @override
+  void registerNodeProcessors(
+    RuleVisitorRegistry registry,
+    RuleContext context,
+  ) {
+    final config = _config ?? pqtConfigFor(context);
+    if (!config.isEnabled('class_cohesion')) return;
+    final limit = config.limit('class_cohesion')!;
+    final visitor = _Visitor(this, limit);
+    registry.addClassDeclaration(this, visitor);
+    registry.addEnumDeclaration(this, visitor);
+    registry.addMixinDeclaration(this, visitor);
+    registry.addExtensionDeclaration(this, visitor);
+  }
+}
+
+class _Visitor extends SimpleAstVisitor<void> {
+  final ClassCohesionRule rule;
+  final int limit;
+
+  _Visitor(this.rule, this.limit);
+
+  @override
+  void visitClassDeclaration(ClassDeclaration node) => _measure(node);
+
+  @override
+  void visitEnumDeclaration(EnumDeclaration node) => _measure(node);
+
+  @override
+  void visitMixinDeclaration(MixinDeclaration node) => _measure(node);
+
+  @override
+  void visitExtensionDeclaration(ExtensionDeclaration node) => _measure(node);
+
+  void _measure(AnnotatedNode node) {
+    final own = _ownElement(node);
+    if (own == null) return;
+    final methods = _methodsOf(node);
+    if (methods.isEmpty) return;
+    final ownFields = <String>{};
+    for (final field in own.fields) {
+      if (field.isStatic || field.isEnumConstant) continue;
+      final name = field.name;
+      if (name != null) ownFields.add(name);
+    }
+    // field name -> indices of the methods accessing it.
+    final byField = <String, List<int>>{};
+    for (var i = 0; i < methods.length; i++) {
+      for (final name in _accessedFields(methods[i], own, ownFields)) {
+        byField.putIfAbsent(name, () => <int>[]).add(i);
+      }
+    }
+    final parent = List<int>.generate(methods.length, (i) => i);
+    for (final indices in byField.values) {
+      for (var k = 1; k < indices.length; k++) {
+        _union(parent, indices[0], indices[k]);
+      }
+    }
+    final components = <int>{
+      for (var i = 0; i < parent.length; i++) _find(parent, i),
+    }.length;
+    if (components <= limit) return;
+    final name = _nameToken(node);
+    if (name != null && !name.isSynthetic) {
+      rule.reportAtToken(name, arguments: [components, limit]);
+    } else {
+      // Anonymous extensions have no name token.
+      rule.reportAtNode(node, arguments: [components, limit]);
+    }
+  }
+
+  /// The names of the declaration's OWN instance fields accessed anywhere
+  /// in [method]'s subtree (method bodies, nested functions, parameter
+  /// default values).
+  static Set<String> _accessedFields(
+    MethodDeclaration method,
+    InstanceElement own,
+    Set<String> ownFields,
+  ) {
+    final accessed = <String>{};
+    void walk(AstNode node) {
+      if (node is SimpleIdentifier) {
+        final element = node.element;
+        // Shadowed by a local/parameter or a function name: not a field
+        // access.
+        if (element is LocalVariableElement ||
+            element is FormalParameterElement ||
+            element is ExecutableElement) {
+          return;
+        }
+        if (ownFields.contains(node.name)) accessed.add(node.name);
+      } else if (node is PrefixedIdentifier) {
+        if (node.prefix.staticType?.element == own &&
+            ownFields.contains(node.identifier.name)) {
+          accessed.add(node.identifier.name);
+        }
+      } else if (node is PropertyAccess) {
+        final target = node.realTarget;
+        // `super.name` never counts: inherited fields belong to the
+        // superclass's cohesion.
+        if (target is! SuperExpression &&
+            target.staticType?.element == own &&
+            ownFields.contains(node.propertyName.name)) {
+          accessed.add(node.propertyName.name);
+        }
+      }
+      // A nested class-like declaration (should one ever appear) is
+      // measured on its own — do not descend into it.
+      if (node != method && _isClassLikeDeclaration(node)) return;
+      for (final child in node.childEntities.whereType<AstNode>()) {
+        walk(child);
+      }
+    }
+
+    walk(method);
+    return accessed;
+  }
+
+  static int _find(List<int> parent, int i) {
+    while (parent[i] != i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  }
+
+  static void _union(List<int> parent, int a, int b) {
+    final ra = _find(parent, a);
+    final rb = _find(parent, b);
+    if (ra != rb) parent[ra] = rb;
+  }
+
+  static List<MethodDeclaration> _methodsOf(AnnotatedNode node) =>
+      switch (node) {
+        ClassDeclaration(:final body) =>
+          body.members.whereType<MethodDeclaration>().toList(),
+        EnumDeclaration(:final body) =>
+          body.members.whereType<MethodDeclaration>().toList(),
+        MixinDeclaration(:final body) =>
+          body.members.whereType<MethodDeclaration>().toList(),
+        ExtensionDeclaration(:final body) =>
+          body.members.whereType<MethodDeclaration>().toList(),
+        _ => const <MethodDeclaration>[],
+      };
+
+  static InstanceElement? _ownElement(AnnotatedNode node) {
+    final element = switch (node) {
+      ClassDeclaration(:final declaredFragment) => declaredFragment?.element,
+      EnumDeclaration(:final declaredFragment) => declaredFragment?.element,
+      MixinDeclaration(:final declaredFragment) => declaredFragment?.element,
+      ExtensionDeclaration(:final declaredFragment) =>
+        declaredFragment?.element,
+      _ => null,
+    };
+    return element is InstanceElement ? element : null;
+  }
+
+  static bool _isClassLikeDeclaration(AstNode node) =>
+      node is ClassDeclaration ||
+      node is EnumDeclaration ||
+      node is MixinDeclaration ||
+      node is ExtensionDeclaration;
+
+  static Token? _nameToken(AnnotatedNode node) => switch (node) {
+    ClassDeclaration(:final namePart) => namePart.typeName,
+    EnumDeclaration(:final namePart) => namePart.typeName,
+    MixinDeclaration(:final name) => name,
+    ExtensionDeclaration(:final name) => name,
+    _ => null,
+  };
+}

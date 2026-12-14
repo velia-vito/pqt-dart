@@ -13,6 +13,8 @@ void main() {
       expect(c.limit('statement_count'), 40);
       expect(c.limit('halstead_volume'), 1000);
       expect(c.limit('maintainability_index'), 40);
+      expect(c.limit('class_cohesion'), 2);
+      expect(c.limit('response_for_class'), 50);
       expect(c.limit('call_nesting'), 4);
       expect(c.limit('nesting'), 4);
       expect(c.limit('sloc'), 1000);
@@ -57,6 +59,8 @@ void main() {
         'doc_comment',
         'sloc',
         'maintainability_index',
+        'class_cohesion',
+        'response_for_class',
         'duplication',
       });
     });
@@ -100,6 +104,10 @@ gates:
     limit: 300
   maintainability_index:
     limit: 30
+  class_cohesion:
+    limit: 1
+  response_for_class:
+    limit: 60
   duplication:
     enabled: true
     limit_percent: 2.5
@@ -118,6 +126,8 @@ gates:
       expect(c.checkPrivateDocs, isFalse);
       expect(c.limit('sloc'), 300);
       expect(c.limit('maintainability_index'), 30);
+      expect(c.limit('class_cohesion'), 1);
+      expect(c.limit('response_for_class'), 60);
       expect(c.duplicationLimitPercent, 2.5);
       expect(c.duplicationMinTokens, 70);
     });

@@ -51,6 +51,8 @@ class PqtConfig {
     'doc_comment',
     'sloc',
     'maintainability_index',
+    'class_cohesion',
+    'response_for_class',
     'duplication',
   };
 
@@ -65,6 +67,8 @@ class PqtConfig {
     'nesting': 4,
     'sloc': 1000,
     'maintainability_index': 40,
+    'class_cohesion': 2,
+    'response_for_class': 50,
   };
 
   static const _defaultDuplicationLimitPercent = 5.0;

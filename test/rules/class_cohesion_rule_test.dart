@@ -1,0 +1,333 @@
+import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
+import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
+import 'package:pqt_dart/src/config.dart';
+import 'package:pqt_dart/src/rules/class_cohesion_rule.dart';
+import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+void main() {
+  defineReflectiveSuite(() {
+    defineReflectiveTests(ClassCohesionRuleTest);
+  });
+}
+
+/// Builds a config that sets only the class-cohesion limit.
+PqtConfig cohesionConfigWithLimit(int limit) => PqtConfig.parseYaml('''
+gates:
+  class_cohesion:
+    limit: $limit
+''');
+
+/// Builds a config that disables the class-cohesion gate. The [limit] keeps
+/// a firing-capable value so the disabled test is not vacuous (the rule
+/// would report everything at that limit if enabled).
+PqtConfig cohesionConfigDisabled(int limit) => PqtConfig.parseYaml('''
+gates:
+  class_cohesion:
+    enabled: false
+    limit: $limit
+''');
+
+@reflectiveTest
+class ClassCohesionRuleTest extends AnalysisRuleTest {
+  @override
+  void setUp() {
+    rule = ClassCohesionRule();
+    super.setUp();
+  }
+
+  /// Swaps the registered rule instance so a test can run with a custom
+  /// config while keeping the same rule name (and analysis options).
+  void _useRule(ClassCohesionRule rule) {
+    this.rule = rule;
+    Registry.ruleRegistry.registerLintRule(rule);
+  }
+
+  void _useLimit(int limit) =>
+      _useRule(ClassCohesionRule(cohesionConfigWithLimit(limit)));
+
+  // ---------------------------------------------------------------------
+  // LCOM4 (Hitz & Montazeri 1995): the graph's nodes are the declaration's
+  // OWN methods (constructors are not methods); two methods are connected
+  // when they access the SAME instance field of the declaration. LCOM4 =
+  // the number of connected components; a method accessing no instance
+  // field is an isolated node. The gate fires when the component count
+  // EXCEEDS the limit (`class_cohesion`, default 2). 1 = fully cohesive.
+  // ---------------------------------------------------------------------
+
+  // Beta declares no fields: every method is isolated -> 3 components.
+  // Fires at limit 2 (the default), clean at limit 3.
+
+  void test_three_isolated_methods_fire_at_default_limit() async {
+    _useLimit(2);
+    final source = '''
+class Beta {
+  void m1() {}
+
+  void m2() {}
+
+  void m3() {}
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Beta'), 'Beta'.length),
+    ]);
+  }
+
+  void test_three_isolated_methods_clean_at_limit_3() async {
+    _useLimit(3);
+    await assertNoDiagnostics('''
+class Beta {
+  void m1() {}
+
+  void m2() {}
+
+  void m3() {}
+}
+''');
+  }
+
+  // Alpha: m1 and m2 share field x (connected); m3 touches only y
+  // (isolated from the pair) -> 2 components. Fires at limit 1, clean at
+  // limit 2. Also the only place a field NAME alone matters: y never
+  // links m3 to the x-pair.
+
+  void test_shared_field_connects_the_pair() async {
+    _useLimit(2);
+    await assertNoDiagnostics('''
+class Alpha {
+  int x = 0;
+  int y = 0;
+
+  void m1() {
+    x = 1;
+  }
+
+  void m2() {
+    x = 2;
+  }
+
+  void m3() {
+    y = 3;
+  }
+}
+''');
+  }
+
+  void test_two_components_fire_at_limit_1() async {
+    _useLimit(1);
+    final source = '''
+class Alpha {
+  int x = 0;
+  int y = 0;
+
+  void m1() {
+    x = 1;
+  }
+
+  void m2() {
+    x = 2;
+  }
+
+  void m3() {
+    y = 3;
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Alpha'), 'Alpha'.length),
+    ]);
+  }
+
+  // Every access form must connect to the SAME field x: bare, `this.x`,
+  // a qualified `twin.x` (receiver type check) and a cascade `..x`.
+  // All four methods connected -> 1 component -> clean even at limit 1.
+  // If ANY form were missed, the class would split and fire.
+
+  void test_all_access_forms_connect() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Gamma {
+  int x = 0;
+
+  void m1() {
+    x = 1;
+  }
+
+  void m2() {
+    this.x = 2;
+  }
+
+  void m3(Gamma twin) {
+    twin.x = 3;
+  }
+
+  void m4() {
+    Gamma()..x = 4;
+  }
+}
+''');
+  }
+
+  // Foreign access must NOT connect: `super.tag` (inherited fields belong
+  // to the superclass), `b.tag` (receiver is Base, not the measured
+  // declaration) and bare `tag` (resolves to Base's field; the measured
+  // declaration owns no field named tag). All three methods isolated ->
+  // 3 components -> fires at limit 2. Base itself has no methods.
+
+  void test_foreign_and_super_access_do_not_connect() async {
+    _useLimit(2);
+    final source = '''
+class Base {
+  int tag = 0;
+}
+
+class Delta extends Base {
+  void m1() {
+    super.tag = 1;
+  }
+
+  void m2(Base b) {
+    b.tag = 2;
+  }
+
+  void m3() {
+    tag = 3;
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Delta'), 'Delta'.length),
+    ]);
+  }
+
+  // Static fields never count (instance fields only) and a LOCAL shadowing
+  // a field name is not a field access. m1 touches only the static s (plus
+  // the qualified static), m2 only a local shadow, m3 the real field x ->
+  // 3 isolated methods -> fires at limit 2. If statics or the shadow
+  // connected, m1/m2 would merge and the class would be clean.
+
+  void test_static_and_shadowed_are_isolated() async {
+    _useLimit(2);
+    final source = '''
+class Epsilon {
+  static int s = 0;
+  int x = 0;
+
+  void m1() {
+    s = 1;
+    Epsilon.s = 2;
+  }
+
+  void m2() {
+    int s = 8;
+    s = 3;
+  }
+
+  void m3() {
+    x = 5;
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Epsilon'), 'Epsilon'.length),
+    ]);
+  }
+
+  // Enums are measured like classes. Enum CONSTANTS are not instance
+  // fields, so enum methods access no instance field: 3 isolated methods
+  // -> 3 components -> fires at limit 2.
+
+  void test_enum_methods_are_isolated() async {
+    _useLimit(2);
+    final source = '''
+enum Zeta {
+  a,
+  b;
+
+  int m1() => 1;
+
+  int m2() => 2;
+
+  int m3() => 3;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Zeta'), 'Zeta'.length),
+    ]);
+  }
+
+  // Mixins own instance fields like classes: bump (bare) and reset
+  // (`this.`) share tag -> 1 component -> clean even at limit 1.
+
+  void test_mixin_field_shares_connect() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+mixin Eta {
+  int tag = 0;
+
+  void bump() {
+    tag++;
+  }
+
+  void reset() {
+    this.tag = 0;
+  }
+}
+''');
+  }
+
+  // An anonymous extension has no name token: the diagnostic points at
+  // the whole node. Extension methods cannot access instance fields
+  // (extensions have none) -> 3 isolated -> fires at limit 2.
+
+  void test_anonymous_extension_reports_at_node() async {
+    _useLimit(2);
+    final source = '''
+extension on int {
+  int a() => 1;
+
+  int b() => 2;
+
+  int c() => 3;
+}
+
+void tail() {}
+''';
+    final start = source.indexOf('extension');
+    final end = source.indexOf('}');
+    await assertDiagnostics(source, [lint(start, end + 1 - start)]);
+  }
+
+  void test_disabled_gate_is_quiet() async {
+    _useRule(ClassCohesionRule(cohesionConfigDisabled(1)));
+    await assertNoDiagnostics('''
+class Beta {
+  void m1() {}
+
+  void m2() {}
+
+  void m3() {}
+}
+''');
+  }
+
+  // Methods-only measurement: Theta has just a field, Iota just two
+  // constructors -> no methods -> never measured -> clean at limit 1.
+
+  void test_classes_without_methods_are_quiet() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Theta {
+  int x = 0;
+}
+
+class Iota {
+  int x;
+
+  Iota(this.x);
+
+  Iota.zero() : x = 0;
+}
+''');
+  }
+}

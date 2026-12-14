@@ -3,6 +3,7 @@ import 'package:analysis_server_plugin/registry.dart';
 
 import 'rules/argument_count_rule.dart';
 import 'rules/call_nesting_rule.dart';
+import 'rules/class_cohesion_rule.dart';
 import 'rules/cognitive_complexity_rule.dart';
 import 'rules/config_error_rule.dart';
 import 'rules/coupling_rule.dart';
@@ -11,6 +12,7 @@ import 'rules/doc_comment_rule.dart';
 import 'rules/halstead_volume_rule.dart';
 import 'rules/maintainability_index_rule.dart';
 import 'rules/nesting_rule.dart';
+import 'rules/response_for_class_rule.dart';
 import 'rules/sloc_rule.dart';
 import 'rules/statement_count_rule.dart';
 
@@ -23,6 +25,7 @@ class PqtDartPlugin extends Plugin {
   void register(PluginRegistry registry) {
     registry.registerWarningRule(ArgumentCountRule());
     registry.registerWarningRule(CallNestingRule());
+    registry.registerWarningRule(ClassCohesionRule());
     registry.registerWarningRule(CognitiveComplexityRule());
     registry.registerWarningRule(CouplingRule());
     registry.registerWarningRule(CyclomaticComplexityRule());
@@ -30,6 +33,7 @@ class PqtDartPlugin extends Plugin {
     registry.registerWarningRule(HalsteadVolumeRule());
     registry.registerWarningRule(MaintainabilityIndexRule());
     registry.registerWarningRule(NestingRule());
+    registry.registerWarningRule(ResponseForClassRule());
     registry.registerWarningRule(SlocRule());
     registry.registerWarningRule(StatementCountRule());
     // Infrastructure, not a gate: surfaces an unusable pqt_dart.yaml.
