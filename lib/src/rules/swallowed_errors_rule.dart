@@ -85,7 +85,10 @@ class SwallowedErrorsRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('swallowed_errors')) return;
+    if (!config.isEnabled('swallowed_errors') ||
+        !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('swallowed_errors')!;
     final visitor = _Visitor(this, limit);
     registry.addFunctionDeclaration(this, visitor);

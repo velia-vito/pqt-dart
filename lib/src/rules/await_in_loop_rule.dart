@@ -73,7 +73,9 @@ class AwaitInLoopRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('await_in_loop')) return;
+    if (!config.isEnabled('await_in_loop') || !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('await_in_loop')!;
     final visitor = _Visitor(this, limit);
     registry.addFunctionDeclaration(this, visitor);

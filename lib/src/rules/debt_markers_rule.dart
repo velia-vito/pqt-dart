@@ -63,7 +63,9 @@ class DebtMarkersRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('debt_markers')) return;
+    if (!config.isEnabled('debt_markers') || !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('debt_markers')!;
     registry.addCompilationUnit(this, _Visitor(this, limit));
   }

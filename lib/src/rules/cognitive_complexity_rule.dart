@@ -68,7 +68,9 @@ class CognitiveComplexityRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('cognitive')) return;
+    if (!config.isEnabled('cognitive') || !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('cognitive')!;
     final visitor = _Visitor(this, limit);
     registry.addFunctionDeclaration(this, visitor);

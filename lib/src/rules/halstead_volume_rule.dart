@@ -69,7 +69,9 @@ class HalsteadVolumeRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('halstead_volume')) return;
+    if (!config.isEnabled('halstead_volume') || !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('halstead_volume')!;
     final visitor = _Visitor(this, limit);
     registry.addFunctionDeclaration(this, visitor);

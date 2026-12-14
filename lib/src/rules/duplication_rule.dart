@@ -78,7 +78,9 @@ class DuplicationRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('duplication')) return;
+    if (!config.isEnabled('duplication') || !fileInScope(context, config)) {
+      return;
+    }
     final store = _store ?? _storeFor(context);
     registry.addCompilationUnit(
       this,

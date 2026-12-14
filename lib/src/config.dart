@@ -17,7 +17,7 @@ class PqtConfigException implements Exception {
 /// Schema (top-level keys `paths`, `exclude`, `gates`):
 ///
 /// ```yaml
-/// paths:            # optional; glob-ish prefixes selecting files (default: all)
+/// paths:            # optional; scope selectors (default: all files)
 ///   - lib
 /// exclude:          # optional; applied after paths
 ///   - '**/*.g.dart'
@@ -33,6 +33,14 @@ class PqtConfigException implements Exception {
 ///
 /// Gate keys omit the `pqt_` prefix (rule codes keep it:
 /// `// ignore: pqt_dart/<rule_code>`). Partial overrides merge onto defaults.
+///
+/// `paths`/`exclude` select the files the gates apply to: a wildcard-free
+/// pattern is a segment-boundary path prefix (`lib` selects `lib/**` but
+/// never `libx/`); a pattern containing `*` or `?` is a segment-wise glob
+/// (`**` spans segments, `*`/`?` stay inside one). Patterns match the
+/// path relative to the project root (case-sensitive); a library is in
+/// scope when its DEFINING file matches — parts follow their defining
+/// unit. In scope = selected by `paths` (when non-empty) AND not excluded.
 ///
 /// Numeric gates fire when the metric EXCEEDS the limit — except
 /// `maintainability_index`, where a high index is good and the gate fires

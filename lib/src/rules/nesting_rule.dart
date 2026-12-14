@@ -62,7 +62,9 @@ class NestingRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('nesting')) return;
+    if (!config.isEnabled('nesting') || !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('nesting')!;
     final visitor = _Visitor(this, limit);
     registry.addFunctionDeclaration(this, visitor);

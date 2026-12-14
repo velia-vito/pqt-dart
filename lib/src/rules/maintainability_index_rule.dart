@@ -74,7 +74,10 @@ class MaintainabilityIndexRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('maintainability_index')) return;
+    if (!config.isEnabled('maintainability_index') ||
+        !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('maintainability_index')!;
     final visitor = _Visitor(this, limit, context);
     registry.addFunctionDeclaration(this, visitor);

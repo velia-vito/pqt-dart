@@ -74,7 +74,9 @@ class FlagArgumentsRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('flag_arguments')) return;
+    if (!config.isEnabled('flag_arguments') || !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('flag_arguments')!;
     final visitor = _Visitor(this, limit);
     registry.addFunctionDeclaration(this, visitor);

@@ -53,7 +53,9 @@ class SlocRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('sloc')) return;
+    if (!config.isEnabled('sloc') || !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('sloc')!;
     registry.addCompilationUnit(this, _Visitor(this, limit));
   }

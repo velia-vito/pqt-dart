@@ -82,7 +82,9 @@ class DocCommentRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('doc_comment')) return;
+    if (!config.isEnabled('doc_comment') || !fileInScope(context, config)) {
+      return;
+    }
     final visitor = _Visitor(this, config.checkPrivateDocs, context);
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);

@@ -81,7 +81,9 @@ class ClassCohesionRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('class_cohesion')) return;
+    if (!config.isEnabled('class_cohesion') || !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('class_cohesion')!;
     final visitor = _Visitor(this, limit);
     registry.addClassDeclaration(this, visitor);

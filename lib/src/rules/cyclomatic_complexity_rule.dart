@@ -69,7 +69,10 @@ class CyclomaticComplexityRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('cyclomatic_complexity')) return;
+    if (!config.isEnabled('cyclomatic_complexity') ||
+        !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('cyclomatic_complexity')!;
     final visitor = _Visitor(this, limit);
     registry.addFunctionDeclaration(this, visitor);

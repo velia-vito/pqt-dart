@@ -62,7 +62,9 @@ class StatementCountRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('statement_count')) return;
+    if (!config.isEnabled('statement_count') || !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('statement_count')!;
     final visitor = _Visitor(this, limit);
     registry.addFunctionDeclaration(this, visitor);

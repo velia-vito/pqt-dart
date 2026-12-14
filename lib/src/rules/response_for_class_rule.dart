@@ -72,7 +72,10 @@ class ResponseForClassRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('response_for_class')) return;
+    if (!config.isEnabled('response_for_class') ||
+        !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('response_for_class')!;
     final visitor = _Visitor(this, limit);
     registry.addClassDeclaration(this, visitor);

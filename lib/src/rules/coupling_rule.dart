@@ -68,7 +68,9 @@ class CouplingRule extends AnalysisRule {
     RuleContext context,
   ) {
     final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('coupling')) return;
+    if (!config.isEnabled('coupling') || !fileInScope(context, config)) {
+      return;
+    }
     final limit = config.limit('coupling')!;
     final visitor = _Visitor(this, limit);
     registry.addClassDeclaration(this, visitor);
