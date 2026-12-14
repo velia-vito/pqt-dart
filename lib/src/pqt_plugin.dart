@@ -4,6 +4,7 @@ import 'package:analysis_server_plugin/registry.dart';
 import 'rules/argument_count_rule.dart';
 import 'rules/call_nesting_rule.dart';
 import 'rules/cognitive_complexity_rule.dart';
+import 'rules/config_error_rule.dart';
 import 'rules/coupling_rule.dart';
 import 'rules/cyclomatic_complexity_rule.dart';
 import 'rules/doc_comment_rule.dart';
@@ -29,5 +30,7 @@ class PqtDartPlugin extends Plugin {
     registry.registerWarningRule(NestingRule());
     registry.registerWarningRule(SlocRule());
     registry.registerWarningRule(StatementCountRule());
+    // Infrastructure, not a gate: surfaces an unusable pqt_dart.yaml.
+    registry.registerWarningRule(ConfigErrorRule());
   }
 }
