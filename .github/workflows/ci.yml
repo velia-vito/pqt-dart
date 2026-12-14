@@ -1,0 +1,31 @@
+# Format + analyze + test (rule/config/cache unit tests AND the
+# example-subprocess integration suite under test/integration) on both
+# platforms. tool/verify.dart is the local one-shot equivalent.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  gates:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Install dependencies
+        run: dart pub get
+      - name: Check formatting
+        run: dart format --output=none --set-exit-if-changed lib test
+      - name: Analyze
+        run: dart analyze --fatal-infos lib test
+      - name: Test (unit + example integration)
+        run: dart test
