@@ -54,6 +54,7 @@ class PqtConfig {
     'class_cohesion',
     'response_for_class',
     'flag_arguments',
+    'debt_markers',
     'duplication',
   };
 
@@ -71,6 +72,7 @@ class PqtConfig {
     'class_cohesion': 2,
     'response_for_class': 50,
     'flag_arguments': 1,
+    'debt_markers': 10,
   };
 
   static const _defaultDuplicationLimitPercent = 5.0;
