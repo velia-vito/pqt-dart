@@ -23,14 +23,22 @@ Future<int> _run(String name, List<String> args) async {
 Future<void> main() async {
   final steps = <(String, List<String>)>[
     ('format', ['format', 'lib', 'test']),
-    // --trust-plugins: the repo self-gates via analysis_options.yaml +
-    // pqt_dart.yaml; explicit trust so the gate runs regardless of
-    // persisted trust state (mirrors CI).
-    ('analyze', [
+    // Single-target analyze runs: a multi-target `dart analyze lib test`
+    // with plugins intermittently drops whole targets' diagnostics
+    // (verified 2026-12-15 — identical invocations reported 130 / 796 /
+    // 895 issues across runs; single-target runs are stable and exact).
+    // Explicit trust so the gate runs regardless of persisted trust
+    // state (mirrors CI).
+    ('analyze-lib', [
       'analyze',
       '--fatal-infos',
-      '--trust-plugins',
+      '--always-trust-plugins',
       'lib',
+    ]),
+    ('analyze-test', [
+      'analyze',
+      '--fatal-infos',
+      '--always-trust-plugins',
       'test',
     ]),
     ('test', ['test']),
