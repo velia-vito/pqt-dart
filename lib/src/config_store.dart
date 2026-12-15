@@ -51,6 +51,7 @@ class ConfigStore {
   /// sections, so it coexists with the `plugins:` wiring.
   static const String configSectionName = 'pqt_dart';
 
+  /// Cached load results keyed by project root path.
   final Map<String, _CacheEntry> _cache = {};
 
   /// Loads the configuration for the project rooted at [rootPath].
@@ -91,14 +92,20 @@ class ConfigStore {
 
   /// The file's cache state, or `null` when it is absent. A
   /// [FileSystemException] propagates to the caller (unreadable root).
-  static _FileState _stateOf(File file) {
+  static _FileState _stateOf(
+    /// The file whose cache state to read.
+    File file,
+  ) {
     if (!file.existsSync()) return null;
     return (file.lastModifiedSync(), file.lengthSync());
   }
 
   /// Parses the dedicated `pqt_dart.yaml` [file]. A broken file yields the
   /// defaults plus an error message.
-  ConfigResult _loadDedicatedFile(File file) {
+  ConfigResult _loadDedicatedFile(
+    /// The `pqt_dart.yaml` file to read and parse.
+    File file,
+  ) {
     try {
       final text = file.readAsStringSync();
       return ConfigResult(config: PqtConfig.parseYaml(text, origin: file.path));
@@ -119,7 +126,10 @@ class ConfigStore {
   /// `analysis_options.yaml` [file]. An absent section — or an absent file —
   /// yields defaults without an error; an unreadable, unparseable or invalid
   /// one yields the defaults plus an error message.
-  ConfigResult _loadAnalysisOptionsSection(File file) {
+  ConfigResult _loadAnalysisOptionsSection(
+    /// The `analysis_options.yaml` file to scan for the section.
+    File file,
+  ) {
     final String text;
     try {
       text = file.readAsStringSync();
@@ -178,10 +188,28 @@ class ConfigStore {
   }
 }
 
+/// One project root's cached load state: both files' observable states and
+/// the result they produced.
 class _CacheEntry {
+  /// Last-modified time and size of `pqt_dart.yaml`, or `null` if absent.
   final _FileState yamlState;
+
+  /// Last-modified time and size of `analysis_options.yaml`, or `null` if
+  /// absent.
   final _FileState aoState;
+
+  /// The configuration result those file states produced.
   final ConfigResult result;
 
-  _CacheEntry(this.yamlState, this.aoState, this.result);
+  /// Records the observed file states and the result they produced.
+  _CacheEntry(
+    /// State of `pqt_dart.yaml` when loaded.
+    this.yamlState,
+
+    /// State of `analysis_options.yaml` when loaded.
+    this.aoState,
+
+    /// The cached configuration result.
+    this.result,
+  );
 }

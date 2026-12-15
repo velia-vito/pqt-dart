@@ -74,6 +74,7 @@ class PqtConfig {
     'duplication',
   };
 
+  /// Default integer limit per gate, keyed by gate name.
   static const _defaultLimits = <String, int>{
     'cognitive': 15,
     'coupling': 10,
@@ -101,15 +102,31 @@ class PqtConfig {
     'swallowed_errors',
   };
 
+  /// Default ceiling for the duplicated-token share, in percent.
   static const _defaultDuplicationLimitPercent = 5.0;
+
+  /// Default minimum token count for a duplicated-block report.
   static const _defaultDuplicationMinTokens = 50;
 
+  /// Scope prefixes selecting the files the gates apply to.
   final List<String> _paths;
+
+  /// Patterns excluded after paths.
   final List<String> _exclude;
+
+  /// Per-gate enabled flags, keyed by gate name.
   final Map<String, bool> _enabled;
+
+  /// Per-gate integer limits, keyed by gate name.
   final Map<String, int> _limits;
+
+  /// Whether private/local named functions require doc comments.
   final bool _checkPrivateDocs;
+
+  /// Duplicated-token share ceiling (percent).
   final num _duplicationLimitPercent;
+
+  /// Minimum token count for a duplicated-block report.
   final int _duplicationMinTokens;
 
   /// Builds a config from normalized parts.
@@ -120,12 +137,25 @@ class PqtConfig {
   /// formals with private fields; call sites use the public names
   /// (`paths:`, `checkPrivateDocs:`, ...).
   PqtConfig._({
+    /// Scope prefixes selecting the files the gates apply to.
     required this._paths,
+
+    /// Patterns excluded after paths.
     required this._exclude,
+
+    /// Per-gate enabled flags, keyed by gate name.
     required this._enabled,
+
+    /// Per-gate integer limits, keyed by gate name.
     required this._limits,
+
+    /// Whether private/local named functions require doc comments.
     required this._checkPrivateDocs,
+
+    /// Duplicated-token share ceiling (percent).
     required this._duplicationLimitPercent,
+
+    /// Minimum token count for a duplicated-block report.
     required this._duplicationMinTokens,
   });
 
@@ -183,7 +213,15 @@ class PqtConfig {
     return acc.build();
   }
 
-  static dynamic _loadYaml(String source, String where) {
+  /// Parses [source] as YAML, translating a [YamlException] into a
+  /// [PqtConfigException]. [where] names the source in the message.
+  static dynamic _loadYaml(
+    /// The raw YAML text to parse.
+    String source,
+
+    /// Source name used in error messages.
+    String where,
+  ) {
     try {
       return loadYaml(source);
     } on YamlException catch (e) {
@@ -193,7 +231,16 @@ class PqtConfig {
 
   /// Handles `gates:` — a null value skips (defaults kept), a non-mapping
   /// throws.
-  static void _parseGates(dynamic gates, String where, _Accumulator acc) {
+  static void _parseGates(
+    /// The raw `gates:` value to validate.
+    dynamic gates,
+
+    /// Source name used in error messages.
+    String where,
+
+    /// Accumulator receiving the validated values.
+    _Accumulator acc,
+  ) {
     if (gates == null) return;
     if (gates is! Map) {
       throw PqtConfigException('gates in $where must be a mapping');
@@ -213,9 +260,16 @@ class PqtConfig {
   /// Validates one gate's spec map and applies its values to [acc]. A null
   /// spec skips the gate (defaults kept).
   static void _applyGateSpec(
+    /// The gate name being configured.
     String gate,
+
+    /// The gate's raw spec map; null skips the gate.
     dynamic spec,
+
+    /// Source name used in error messages.
     String where,
+
+    /// Accumulator receiving the validated values.
     _Accumulator acc,
   ) {
     if (spec == null) return;
@@ -254,10 +308,19 @@ class PqtConfig {
   /// Parses one spec entry's value for [gate] into [values]. The spec key
   /// is already validated against the gate's allowed keys by the caller.
   static void _applySpecKey(
+    /// The gate name owning the spec key.
     String gate,
+
+    /// The spec key being parsed (already validated).
     String specKey,
+
+    /// The raw value assigned to the spec key.
     dynamic value,
+
+    /// Source name used in error messages.
     String where,
+
+    /// Collector for the parsed value.
     _GateValues values,
   ) {
     switch (specKey) {
@@ -286,7 +349,18 @@ class PqtConfig {
     }
   }
 
-  static List<String> _stringList(dynamic value, String key, String where) {
+  /// Validates [value] as the string list for top-level key [key]; a null
+  /// value yields an empty list. [where] names the source in messages.
+  static List<String> _stringList(
+    /// The raw value of the key.
+    dynamic value,
+
+    /// The top-level key name (`paths` or `exclude`).
+    String key,
+
+    /// Source name used in error messages.
+    String where,
+  ) {
     if (value == null) return const <String>[];
     if (value is! List) {
       throw PqtConfigException('$key in $where must be a list of strings');
@@ -299,14 +373,36 @@ class PqtConfig {
     return List.unmodifiable(value.cast<String>());
   }
 
-  static int _positiveInt(dynamic value, String key, String where) {
+  /// Validates [value] as an integer greater than zero for key path
+  /// [key]. [where] names the source in messages.
+  static int _positiveInt(
+    /// The raw value to validate.
+    dynamic value,
+
+    /// Key path used in the error message.
+    String key,
+
+    /// Source name used in error messages.
+    String where,
+  ) {
     if (value is! int || value <= 0) {
       throw PqtConfigException('$key in $where must be a positive integer');
     }
     return value;
   }
 
-  static int _nonNegativeInt(dynamic value, String key, String where) {
+  /// Validates [value] as an integer greater than or equal to zero for
+  /// key path [key]. [where] names the source in messages.
+  static int _nonNegativeInt(
+    /// The raw value to validate.
+    dynamic value,
+
+    /// Key path used in the error message.
+    String key,
+
+    /// Source name used in error messages.
+    String where,
+  ) {
     if (value is! int || value < 0) {
       throw PqtConfigException(
         '$key in $where must be zero or a positive integer',
@@ -315,7 +411,15 @@ class PqtConfig {
     return value;
   }
 
-  static num _percent(dynamic value, String where) {
+  /// Validates [value] as a duplication limit percent between 0 and 100.
+  /// [where] names the source in messages.
+  static num _percent(
+    /// The raw value to validate.
+    dynamic value,
+
+    /// Source name used in error messages.
+    String where,
+  ) {
     if (value is! num) {
       throw PqtConfigException(
         'gates.duplication.limit_percent in $where must be a number',
@@ -330,7 +434,11 @@ class PqtConfig {
     return value;
   }
 
-  static void _requireKnownGate(String gate) {
+  /// Throws [ArgumentError] unless [gate] is a known gate name.
+  static void _requireKnownGate(
+    /// The gate name to check.
+    String gate,
+  ) {
     if (!gateNames.contains(gate)) {
       throw ArgumentError.value(
         gate,
@@ -372,16 +480,33 @@ class PqtConfig {
 /// Mutable parse accumulator: starts from the defaults, receives validated
 /// values from [PqtConfig.parseYaml]'s helpers, builds the final config.
 class _Accumulator {
+  /// Scope prefixes selecting the files the gates apply to.
   List<String> paths;
+
+  /// Patterns excluded after paths.
   List<String> exclude;
+
+  /// Whether private/local named functions require doc comments.
   bool checkPrivateDocs;
+
+  /// Duplicated-token share ceiling (percent).
   num duplicationLimitPercent;
+
+  /// Minimum token count for a duplicated-block report.
   int duplicationMinTokens;
+
+  /// Per-gate enabled flags; mutable while parsing.
   final Map<String, bool> enabled;
+
+  /// Per-gate integer limits; mutable while parsing.
   final Map<String, int> limits;
 
-  _Accumulator(PqtConfig defaults)
-    : paths = defaults._paths,
+  /// Seeds every field from [defaults]; maps are copied so the defaults
+  /// stay untouched.
+  _Accumulator(
+    /// The config whose values seed the accumulator.
+    PqtConfig defaults,
+  ) : paths = defaults._paths,
       exclude = defaults._exclude,
       checkPrivateDocs = defaults._checkPrivateDocs,
       duplicationLimitPercent = defaults._duplicationLimitPercent,
@@ -389,6 +514,7 @@ class _Accumulator {
       enabled = Map<String, bool>.of(defaults._enabled),
       limits = Map<String, int>.of(defaults._limits);
 
+  /// Freezes the accumulated values into an immutable [PqtConfig].
   PqtConfig build() => PqtConfig._(
     paths: paths,
     exclude: exclude,
@@ -402,9 +528,18 @@ class _Accumulator {
 
 /// One gate spec's validated values (null = key not present).
 class _GateValues {
+  /// Validated `enabled` value (null = key absent).
   bool? enabled;
+
+  /// Validated integer limit (null = key absent).
   int? limit;
+
+  /// Validated `check_private` value (null = key absent).
   bool? checkPrivate;
+
+  /// Validated `limit_percent` value (null = key absent).
   num? percent;
+
+  /// Validated `min_tokens` value (null = key absent).
   int? minTokens;
 }
