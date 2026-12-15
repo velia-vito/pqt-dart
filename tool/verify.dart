@@ -24,21 +24,20 @@ Future<void> main() async {
   final steps = <(String, List<String>)>[
     ('format', ['format', 'lib', 'test']),
     // Single-target analyze runs: a multi-target `dart analyze lib test`
-    // with plugins intermittently drops whole targets' diagnostics
-    // (verified 2026-12-15 — identical invocations reported 130 / 796 /
-    // 895 issues across runs; single-target runs are stable and exact).
-    // Explicit trust so the gate runs regardless of persisted trust
-    // state (mirrors CI).
+    // with plugins intermittently drops whole targets' diagnostics on BOTH
+    // channels (verified 2026-12-15 — dev: 130/796/895; stable 3.14.3:
+    // 765/820 across identical runs; single-target runs are stable and
+    // exact). No trust flags: the supported channel (Dart stable) runs
+    // plugins automatically and rejects the dev-channel trust flags
+    // (usage error, exit 64). Mirrors CI.
     ('analyze-lib', [
       'analyze',
       '--fatal-infos',
-      '--always-trust-plugins',
       'lib',
     ]),
     ('analyze-test', [
       'analyze',
       '--fatal-infos',
-      '--always-trust-plugins',
       'test',
     ]),
     ('test', ['test']),

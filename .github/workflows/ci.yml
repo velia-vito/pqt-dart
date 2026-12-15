@@ -27,11 +27,11 @@ jobs:
         run: dart format --output=none --set-exit-if-changed lib test
       # Single-target analyze runs: multi-target invocations with plugins
       # intermittently drop whole targets' diagnostics (verified
-      # 2026-12-15). Explicit trust so CI never relies on persisted trust
-      # state — see README.
+      # 2026-12-15). No trust flags: stable runs configured plugins
+      # automatically; the dev-channel trust flow is documented in README.
       - name: Analyze (lib)
-        run: dart analyze --fatal-infos --always-trust-plugins lib
+        run: dart analyze --fatal-infos lib
       - name: Analyze (test)
-        run: dart analyze --fatal-infos --always-trust-plugins test
+        run: dart analyze --fatal-infos test
       - name: Test (unit + example integration)
         run: dart test

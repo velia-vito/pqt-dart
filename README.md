@@ -26,20 +26,23 @@ plugins:
     path: ../pqt-dart     # relative or absolute; resolved by the analysis server
 ```
 
-### Trust flags
+### Trust
 
-Analyzer plugins execute code, so the analyzer requires explicit trust:
+On the Dart **stable** channel (3.14.x) `dart analyze` runs configured
+plugins automatically — no flags needed. CI should simply run
+`dart analyze --fatal-infos <dir>`, one target per invocation
+(multi-target invocations with plugins can intermittently drop
+diagnostics).
 
-* `dart analyze --trust-plugins` — trust the plugin for this run (current
-  contents).
-* `dart analyze --always-trust-plugins` — trust and remember.
-* `dart analyze --never-trust-plugins` — plugins never run (the fixture
-  analysis stays clean without them).
+Newer/dev-channel analyzers gate plugin execution behind an explicit
+trust decision (plugins execute code): IDEs prompt on first use; the CLI
+offers `--trust-plugins` (trust for this run), `--always-trust-plugins`
+(trust and remember) and `--never-trust-plugins` (plugins never run — the
+fixture analysis stays clean without them). These flags are a usage error
+on stable.
 
-CI pipelines should pass `--trust-plugins` (or `--always-trust-plugins`)
-explicitly rather than rely on persisted trust state. IDEs prompt for trust
-on first use. Plugin warnings make `dart analyze` exit with code 2 (warnings
-are fatal by default).
+Plugin warnings make `dart analyze` exit with code 2 (warnings are fatal
+by default).
 
 ## Gates
 
