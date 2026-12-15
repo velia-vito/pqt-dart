@@ -46,15 +46,41 @@ PqtConfig pqtConfigFor(RuleContext context, {ConfigStore? store}) =>
 /// root, slash-normalized; see [scopeMatches] for the pattern semantics.
 /// Empty pattern lists (the default) select every file; when the context
 /// carries no package, the file's full path is matched instead.
-bool fileInScope(RuleContext context, PqtConfig config) {
+bool fileInScope(RuleContext context, PqtConfig config) => isFileInScopePaths(
+  context.definingUnit.file.path,
+  context.package?.root.path,
+  config,
+);
+
+/// Whether [filePath] falls inside the scope selected by [config]'s
+/// `paths`/`exclude` patterns, relativized against [rootPath].
+///
+/// Patterns match the slash-normalized path relative to [rootPath]; when
+/// [rootPath] is null, [filePath] itself is matched (the no-package
+/// fallback). Empty pattern lists select every file.
+///
+/// A [p.PathException] from relativization fails OPEN (in scope): scoping
+/// is an opt-in narrowing, so a path we cannot compute must not silently
+/// exclude the user's own sources. Probe evidence (2026-12-15, path
+/// 1.9.1 on win32): both throw sites in the package's context.dart need
+/// a relative `from` (absolutified before use) or a surviving leading
+/// `..` (normalize absorbs root-level ones), so the catch is
+/// unreachable for this input class on this platform — defensive
+/// insurance for other platforms or future path versions.
+bool isFileInScopePaths(String filePath, String? rootPath, PqtConfig config) {
   final paths = config.paths;
   final exclude = config.exclude;
   if (paths.isEmpty && exclude.isEmpty) return true;
-  final file = context.definingUnit.file;
-  final rootPath = context.package?.root.path;
-  final relative = rootPath == null
-      ? file.path
-      : p.relative(file.path, from: rootPath);
+  final String relative;
+  if (rootPath == null) {
+    relative = filePath;
+  } else {
+    try {
+      relative = p.relative(filePath, from: rootPath);
+    } on p.PathException {
+      return true;
+    }
+  }
   final slashPath = relative.replaceAll(r'\', '/');
   if (paths.isNotEmpty &&
       !paths.any((pattern) => scopeMatches(pattern, slashPath))) {

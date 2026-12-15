@@ -398,4 +398,99 @@ void host() {
       lint(source.indexOf('host'), 'host'.length),
     ]);
   }
+
+  // ---------------------------------------------------------------------
+  // Labeled break/continue.
+  //
+  // Spec (PLAN.md): count labeled break/continue +1, aligned with the
+  // cognitive rule. Unlabeled break/continue count nothing.
+  // ---------------------------------------------------------------------
+
+  void test_labeled_break_in_for_counts_plus_one() async {
+    _useLimit(3);
+    final source = '''
+void kappa() {
+  loop:
+  for (var i = 0; i < 10; i++) {
+    if (i > 5) {
+      break loop;
+    }
+  }
+}
+''';
+    // Pre-patch: 1 + for + if = 3, clean at limit 3. The conditional
+    // guard keeps `i++` reachable (no dead_code diagnostic).
+    // Post-patch: + labeled break = 4 > 3 → lint.
+    await assertDiagnostics(source, [
+      lint(source.indexOf('kappa'), 'kappa'.length),
+    ]);
+  }
+
+  void test_labeled_continue_in_while_counts_plus_one() async {
+    _useLimit(2);
+    final source = '''
+void chi() {
+  var flag = true;
+  outer:
+  while (flag) {
+    continue outer;
+  }
+}
+''';
+    // 1 + while + labeled continue = 3 > 2.
+    await assertDiagnostics(source, [
+      lint(source.indexOf('chi'), 'chi'.length),
+    ]);
+  }
+
+  void test_unlabeled_break_continue_count_nothing() async {
+    _useLimit(3);
+    await assertNoDiagnostics('''
+void psi() {
+  for (var i = 0; i < 1; i++) {
+    if (i > 1) {
+      break;
+    } else {
+      continue;
+    }
+  }
+}
+''');
+    // 1 + for + if = 3, exactly at the limit; the unlabeled break and
+    // continue add nothing (else adds nothing).
+  }
+
+  void test_if_element_counts_plus_one() async {
+    _useLimit(2);
+    // 1 + 1 if-element = 2 -> exactly at limit 2, clean.
+    await assertNoDiagnostics('''
+List<int> omega(List<int> xs) => [
+      if (xs.isEmpty) 0,
+      1,
+    ];
+''');
+  }
+
+  void test_for_element_counts_plus_one() async {
+    _useLimit(2);
+    // 1 + 1 for-element = 2 -> clean at limit 2.
+    await assertNoDiagnostics('''
+List<int> omega(List<int> xs) => [
+      for (final x in xs) x,
+    ];
+''');
+  }
+
+  void test_if_and_for_elements_count_together() async {
+    _useLimit(2);
+    // 1 + for-element + if-element body = 3 > 2 -> violation.
+    final source = '''
+List<int> omega(List<int> xs) => [
+      for (final x in xs) if (x > 0) x,
+    ];
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('omega'), 'omega'.length),
+    ]);
+  }
 }

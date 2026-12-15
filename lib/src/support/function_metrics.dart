@@ -65,7 +65,9 @@ double halsteadVolume(AstNode declaration) {
 /// McCabe cyclomatic complexity (1 + decisions) of one [body].
 ///
 /// Increment model (Dart-tools convention): +1 per `if` (every `else if` is
-/// its own `if`), per loop kind, per `case` label, per `catch` clause, per
+/// its own `if`), per loop kind (statement `for`/`while`/`do` AND collection
+/// `for` — a collection-for is a loop, per `pqt_await_in_loop`), per
+/// collection `if` element, per `case` label, per `catch` clause, per
 /// ternary, per `&&`/`||` occurrence (NOT run-based), per `??`, and per
 /// switch-expression arm (a bare wildcard without a guard is the default
 /// arm and adds nothing). Plain `else`, `default`, `finally` and `??=` add
@@ -172,7 +174,9 @@ class _CyclomaticCounter {
 
     switch (node) {
       case IfStatement() ||
+          IfElement() ||
           ForStatement() ||
+          ForElement() ||
           WhileStatement() ||
           DoStatement() ||
           CatchClause() ||
@@ -205,6 +209,12 @@ class _CyclomaticCounter {
             type == TokenType.QUESTION_QUESTION) {
           _score += 1;
         }
+      case BreakStatement():
+        // PLAN.md:133-134 DECISION: count labeled break/continue +1
+        // (align with cognitive), document.
+        if (node.label != null) _score += 1;
+      case ContinueStatement():
+        if (node.label != null) _score += 1;
     }
 
     for (final child in node.childEntities.whereType<AstNode>()) {
