@@ -23,7 +23,16 @@ Future<int> _run(String name, List<String> args) async {
 Future<void> main() async {
   final steps = <(String, List<String>)>[
     ('format', ['format', 'lib', 'test']),
-    ('analyze', ['analyze', '--fatal-infos', 'lib', 'test']),
+    // --trust-plugins: the repo self-gates via analysis_options.yaml +
+    // pqt_dart.yaml; explicit trust so the gate runs regardless of
+    // persisted trust state (mirrors CI).
+    ('analyze', [
+      'analyze',
+      '--fatal-infos',
+      '--trust-plugins',
+      'lib',
+      'test',
+    ]),
     ('test', ['test']),
   ];
   for (final (name, args) in steps) {

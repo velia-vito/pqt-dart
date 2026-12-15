@@ -1,2 +1,10 @@
 # Official Dart lints for the pqt_dart package itself.
 include: package:lints/recommended.yaml
+
+# Dogfooding: the plugin gates its own product code (see pqt_dart.yaml for
+# the repo's own tuning — scope, limits). CI and tool/verify.dart analyze
+# with --trust-plugins explicitly, so the self-gate runs on fresh runners
+# too — no reliance on persisted trust state.
+plugins:
+  pqt_dart:
+    path: .

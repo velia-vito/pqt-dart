@@ -105,6 +105,8 @@ class DuplicateStore {
   /// the store's.
   int fileCountFor(int gram) => _index[gram] ?? 0;
 
+  // Cache problems must never crash analysis: degradation is intentional.
+  // ignore: pqt_dart/pqt_swallowed_errors
   void _loadEntries(int minTokens, String? exceptPath) {
     if (!_entriesDir.existsSync()) return;
     final List<File> files;
@@ -194,6 +196,9 @@ class DuplicateStore {
     );
   }
 
+  // Unparseable content degrades to null (the caller treats it as "no
+  // fingerprint"): never crash the analysis.
+  // ignore: pqt_dart/pqt_swallowed_errors
   static List<SourceToken>? _parse(String content, String path) {
     try {
       final result = parseString(
@@ -243,6 +248,9 @@ class DuplicateStore {
     return stableHash(p.canonicalize(path)).toUnsigned(64).toRadixString(16);
   }
 
+  // A locked/read-only cache target degrades to in-memory-only (the old
+  // entry survives; the next load converges via rescan).
+  // ignore: pqt_dart/pqt_swallowed_errors
   void _writeEntry(_Entry entry) {
     final file = _entryFileFor(entry.path);
     final tmp = File('${file.path}.tmp');
@@ -291,6 +299,8 @@ class DuplicateStore {
     }
   }
 
+  // Best-effort delete: the self-heal is opportunistic.
+  // ignore: pqt_dart/pqt_swallowed_errors
   static void _deleteQuietly(File file) {
     try {
       file.deleteSync();
@@ -354,7 +364,7 @@ class _Entry {
         size: size as int?,
         grams: grams.cast<int>(),
       );
-    } catch (_) {
+    } on Exception {
       return null;
     }
   }
