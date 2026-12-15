@@ -31,8 +31,9 @@ import 'function_scope.dart';
 /// Scope = the function family: top-level functions, methods (setters
 /// included), constructors and standalone function expressions. Local
 /// functions are declarations and measure on their own; closures nested
-/// inside named declarations fold into them and are never measured
-/// separately.
+/// inside named declarations are never measured separately -- their
+/// parameters do NOT count toward the enclosing declaration either
+/// (locked by test_nested_closure_folds_away).
 ///
 /// The standard lint `avoid_positional_boolean_parameters` covers
 /// positional bools only; this gate adds named parameters and a count
@@ -110,8 +111,9 @@ class _Visitor extends SimpleAstVisitor<void> {
 
   @override
   void visitFunctionExpression(FunctionExpression node) {
-    // A closure inside a named declaration folds into that declaration;
-    // only the outermost standalone closure gets its own measurement.
+    // A closure inside a named declaration is skipped: only the
+    // outermost standalone closure gets its own measurement, and a
+    // nested closure's parameters count toward nothing.
     if (!isStandaloneFunctionExpression(node)) return;
     _measure(node, node.parameters);
   }
