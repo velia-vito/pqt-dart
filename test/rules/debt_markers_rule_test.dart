@@ -205,6 +205,36 @@ int a = 1; // TODO: trailing
     ]);
   }
 
+  // A comments-only file has NO code token to anchor at. The count must
+  // still fire (S7-7 red-team finding: an anchor-null guard silently
+  // skipped the whole file -- a gate bypass); the report anchors at the
+  // FIRST COMMENT instead. 3 marker comments > 1 (the block comment
+  // counts once despite holding HACK and XXX).
+
+  void test_comments_only_file_fires_at_first_comment() async {
+    _useLimit(1);
+    final source = '''
+// TODO one
+// FIXME two
+/* HACK three
+   XXX four */
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('// TODO'), '// TODO one'.length),
+    ]);
+  }
+
+  // Boundary pair: a comments-only file AT the limit stays quiet, so the
+  // fallback anchor does not over-fire.
+
+  void test_comments_only_file_at_boundary_is_quiet() async {
+    _useLimit(2);
+    await assertNoDiagnostics('''
+// TODO one
+// FIXME two
+''');
+  }
+
   void test_disabled_gate_is_quiet() async {
     _useRule(DebtMarkersRule(debtConfigDisabled(1)));
     await assertNoDiagnostics('''

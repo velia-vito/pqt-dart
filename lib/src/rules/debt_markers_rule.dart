@@ -28,7 +28,9 @@ import '../pqt_config_access.dart';
 ///   to the EOF token).
 ///
 /// The diagnostic is reported once per file, at the first code token
-/// (sloc convention).
+/// (sloc convention). A comments-only file (no code tokens) reports at
+/// the first comment instead -- the count must never be skipped just
+/// because there is no code to anchor at (S7-7).
 class DebtMarkersRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -81,12 +83,15 @@ class _Visitor extends SimpleAstVisitor<void> {
   void visitCompilationUnit(CompilationUnit node) {
     var markers = 0;
     Token? anchor;
+    Token? firstComment;
     for (Token? token = node.beginToken; token != null; token = token.next) {
       // Comments hang off the token they precede; the chain walks via
       // `.next` until a non-comment token (or null). Trailing comments
-      // attach to EOF. (Probe-verified, NOTES.md.)
+      // attach to EOF -- in a comments-only file ALL comments attach
+      // there. (Probe-verified, NOTES.md.)
       Token? comment = token.precedingComments;
       while (comment is CommentToken) {
+        firstComment ??= comment;
         if (DebtMarkersRule._marker.hasMatch(comment.lexeme)) markers++;
         comment = comment.next;
       }
@@ -98,8 +103,12 @@ class _Visitor extends SimpleAstVisitor<void> {
       if (token.offset < 0) continue;
       anchor ??= token;
     }
-    if (markers > limit && anchor != null) {
-      rule.reportAtToken(anchor, arguments: [markers, limit]);
+    // A comments-only file has no code token: the first comment anchors
+    // the report instead. markers > limit > 0 implies at least one
+    // comment exists, so the fallback is never null when firing.
+    final reportAt = anchor ?? firstComment;
+    if (markers > limit && reportAt != null) {
+      rule.reportAtToken(reportAt, arguments: [markers, limit]);
     }
   }
 }
