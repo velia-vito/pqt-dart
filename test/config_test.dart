@@ -333,4 +333,52 @@ paths:
       );
     });
   });
+
+  group('parseDocument', () {
+    test('null yields defaults', () {
+      final c = PqtConfig.parseDocument(null, where: 'test-source');
+      expect(c.limit('cognitive'), 15);
+      expect(c.checkPrivateDocs, isTrue);
+    });
+
+    test('plain maps parse like YAML documents', () {
+      final c = PqtConfig.parseDocument({
+        'paths': ['lib'],
+        'exclude': ['**/*.g.dart'],
+        'gates': {
+          'nesting': {'limit': 2},
+          'doc_comment': {'check_private': false},
+        },
+      }, where: 'test-source');
+      expect(c.paths, ['lib']);
+      expect(c.exclude, ['**/*.g.dart']);
+      expect(c.limit('nesting'), 2);
+      expect(c.checkPrivateDocs, isFalse);
+      expect(c.limit('cognitive'), 15); // default preserved
+    });
+
+    test('non-mapping throws', () {
+      expect(
+        () => PqtConfig.parseDocument(['just', 'a', 'list'], where: 'test'),
+        throwsA(isA<PqtConfigException>()),
+      );
+    });
+
+    test('errors name the source', () {
+      expect(
+        () => PqtConfig.parseDocument({
+          'gate': {
+            'nesting': {'limit': 3},
+          },
+        }, where: 'test-source'),
+        throwsA(
+          isA<PqtConfigException>().having(
+            (e) => e.message,
+            'message',
+            contains('test-source'),
+          ),
+        ),
+      );
+    });
+  });
 }

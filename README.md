@@ -75,23 +75,43 @@ positive.
 
 ## Configuration
 
-An optional `pqt_dart.yaml` at the analyzed project's root tunes the gates
-(every key optional; partial overrides merge onto the defaults):
+Two sources tune the gates (every key optional; partial overrides merge onto
+the defaults). If both exist, `pqt_dart.yaml` wins:
 
-```yaml
-paths:            # scope selectors: the files the gates apply to
-  - lib
-exclude:          # applied after paths
-  - '**/*.g.dart'
-gates:
-  cognitive:      # numeric gates accept: enabled (bool), limit (int)
-    limit: 20
-  doc_comment:    # accepts: enabled, check_private (bool, default true)
-    check_private: false
-  duplication:    # accepts: enabled, limit_percent (num 0..100), min_tokens (int > 0)
-    limit_percent: 2.5
-    min_tokens: 70
-```
+1. **`pqt_dart.yaml`** at the analyzed project's root — the dedicated config
+   file:
+
+   ```yaml
+   paths:            # scope selectors: the files the gates apply to
+     - lib
+   exclude:          # applied after paths
+     - '**/*.g.dart'
+   gates:
+     cognitive:      # numeric gates accept: enabled (bool), limit (int)
+       limit: 20
+     doc_comment:    # accepts: enabled, check_private (bool, default true)
+       check_private: false
+     duplication:    # accepts: enabled, limit_percent (num 0..100), min_tokens (int > 0)
+       limit_percent: 2.5
+       min_tokens: 70
+   ```
+
+2. **The `pqt_dart:` section of `analysis_options.yaml`** at the project
+   root — the same schema. The analyzer ignores unknown top-level sections,
+   so the section coexists with the `plugins:` wiring:
+
+   ```yaml
+   plugins:
+     pqt_dart:
+       path: ../pqt-dart
+   pqt_dart:
+     gates:
+       cognitive:
+         limit: 20
+   ```
+
+   Only the root file is read: a `pqt_dart` section inside an `include:`-ed
+   file is not resolved.
 
 * Gate keys omit the `pqt_` prefix (diagnostic codes keep it:
   `// ignore: pqt_dart/pqt_cognitive_complexity`).

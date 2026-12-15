@@ -1,8 +1,10 @@
 import 'package:yaml/yaml.dart';
 
-/// Raised for every invalid `pqt_dart.yaml` (malformed, unknown gate/key,
-/// out-of-range value). The [message] names the offending key and location so
-/// config errors can surface as diagnostics (plugins cannot print).
+/// Raised for every invalid pqt_dart config source (malformed, unknown
+/// gate/key, out-of-range value): `pqt_dart.yaml` or the `pqt_dart:` section
+/// of `analysis_options.yaml` (see ConfigStore). The [message] names the
+/// offending key and location so config errors can surface as diagnostics
+/// (plugins cannot print).
 class PqtConfigException implements Exception {
   final String message;
 
@@ -12,7 +14,9 @@ class PqtConfigException implements Exception {
   String toString() => 'PqtConfigException: $message';
 }
 
-/// Parsed, validated view of `pqt_dart.yaml` at the analyzed project root.
+/// Parsed, validated view of the pqt_dart config at the analyzed project
+/// root — either `pqt_dart.yaml` or the `pqt_dart:` section of
+/// `analysis_options.yaml` (see ConfigStore for precedence).
 ///
 /// Schema (top-level keys `paths`, `exclude`, `gates`):
 ///
@@ -145,7 +149,16 @@ class PqtConfig {
   /// Throws [PqtConfigException] on any violation.
   factory PqtConfig.parseYaml(String source, {String? origin}) {
     final where = origin ?? 'pqt_dart.yaml';
-    final doc = _loadYaml(source, where);
+    return parseDocument(_loadYaml(source, where), where: where);
+  }
+
+  /// Parses an already-extracted config document: the top-level mapping of
+  /// `pqt_dart.yaml`, or the `pqt_dart:` section of `analysis_options.yaml`
+  /// (see ConfigStore). `null` — absent or empty content — yields defaults.
+  ///
+  /// [where] names the source in error messages. Throws
+  /// [PqtConfigException] on any violation.
+  static PqtConfig parseDocument(dynamic doc, {required String where}) {
     if (doc == null) return PqtConfig.defaults();
     if (doc is! Map) {
       throw PqtConfigException('top level of $where must be a mapping');

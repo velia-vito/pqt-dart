@@ -1,16 +1,17 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
 
 import 'config.dart';
 
-/// The outcome of loading one project's `pqt_dart.yaml`.
+/// The outcome of loading one project's pqt_dart configuration.
 class ConfigResult {
-  /// The usable configuration: parsed from the file, or the defaults when
-  /// the file is missing or broken.
+  /// The usable configuration: parsed from a config source, or the defaults
+  /// when the source is missing or broken.
   final PqtConfig config;
 
-  /// A human-readable error when the config file exists but cannot be used,
+  /// A human-readable error when a config source exists but cannot be used,
   /// otherwise `null`.
   final String? errorMessage;
 
@@ -18,70 +19,169 @@ class ConfigResult {
   ConfigResult({required this.config, this.errorMessage});
 }
 
-/// Loads and caches `pqt_dart.yaml` files, one entry per project root.
+/// A file's cache-observable state: last-modified time and size, or `null`
+/// when the file is absent.
+typedef _FileState = (DateTime modified, int size)?;
+
+/// Loads and caches pqt_dart configurations, one entry per project root.
 ///
-/// Caching is keyed on the config file's mtime and size, so unchanged files
-/// are never re-read or re-parsed. A broken file yields the defaults plus an
-/// error message; fixing the file is picked up on the next load.
+/// Two sources are recognized, in order of precedence:
+///
+/// 1. `pqt_dart.yaml` at the project root — the dedicated config file.
+/// 2. the top-level `pqt_dart:` section of `analysis_options.yaml` at the
+///    project root — the same schema as the dedicated file.
+///
+/// The dedicated file wins when it exists; the section is then ignored.
+/// Only root files are read: a `pqt_dart` section inside an `include:`-ed
+/// file is NOT resolved.
+///
+/// Caching is keyed on both files' mtime and size, so unchanged sources are
+/// never re-read or re-parsed. A broken source yields the defaults plus an
+/// error message; fixing the source is picked up on the next load.
 class ConfigStore {
-  /// The file name looked for in every project root.
+  /// The file name looked for in every project root (dedicated config file).
   static const String configFileName = 'pqt_dart.yaml';
+
+  /// The file name looked for in every project root; hosts the
+  /// [configSectionName] section.
+  static const String analysisOptionsFileName = 'analysis_options.yaml';
+
+  /// The top-level key of the pqt_dart config section inside
+  /// [analysisOptionsFileName]. The analyzer ignores unknown top-level
+  /// sections, so it coexists with the `plugins:` wiring.
+  static const String configSectionName = 'pqt_dart';
 
   final Map<String, _CacheEntry> _cache = {};
 
   /// Loads the configuration for the project rooted at [rootPath].
   ///
-  /// A missing config file is normal and yields defaults without an error.
+  /// A missing config source is normal and yields defaults without an error.
   /// A missing or unreadable root yields defaults without caching.
   ConfigResult load(String rootPath) {
-    final file = File(p.join(rootPath, configFileName));
-    if (!file.existsSync()) {
-      return ConfigResult(config: PqtConfig.defaults());
-    }
+    final yamlFile = File(p.join(rootPath, configFileName));
+    final aoFile = File(p.join(rootPath, analysisOptionsFileName));
 
-    final DateTime modified;
-    final int size;
+    final _FileState yamlState;
+    final _FileState aoState;
     try {
-      modified = file.lastModifiedSync();
-      size = file.lengthSync();
+      yamlState = _stateOf(yamlFile);
+      aoState = _stateOf(aoFile);
     } on FileSystemException {
       return ConfigResult(config: PqtConfig.defaults());
     }
 
     final cached = _cache[rootPath];
-    if (cached != null && cached.modified == modified && cached.size == size) {
+    if (cached != null &&
+        cached.yamlState == yamlState &&
+        cached.aoState == aoState) {
       return cached.result;
     }
 
+    final ConfigResult result;
+    if (yamlState != null) {
+      result = _loadDedicatedFile(yamlFile);
+    } else if (aoState != null) {
+      result = _loadAnalysisOptionsSection(aoFile);
+    } else {
+      result = ConfigResult(config: PqtConfig.defaults());
+    }
+    _cache[rootPath] = _CacheEntry(yamlState, aoState, result);
+    return result;
+  }
+
+  /// The file's cache state, or `null` when it is absent. A
+  /// [FileSystemException] propagates to the caller (unreadable root).
+  static _FileState _stateOf(File file) {
+    if (!file.existsSync()) return null;
+    return (file.lastModifiedSync(), file.lengthSync());
+  }
+
+  /// Parses the dedicated `pqt_dart.yaml` [file]. A broken file yields the
+  /// defaults plus an error message.
+  ConfigResult _loadDedicatedFile(File file) {
     try {
       final text = file.readAsStringSync();
-      final result = ConfigResult(
-        config: PqtConfig.parseYaml(text, origin: file.path),
-      );
-      _cache[rootPath] = _CacheEntry(modified, size, result);
-      return result;
+      return ConfigResult(config: PqtConfig.parseYaml(text, origin: file.path));
     } on PqtConfigException catch (e) {
-      final result = ConfigResult(
+      return ConfigResult(
         config: PqtConfig.defaults(),
         errorMessage: e.message,
       );
-      _cache[rootPath] = _CacheEntry(modified, size, result);
-      return result;
     } on FileSystemException catch (e) {
-      final result = ConfigResult(
+      return ConfigResult(
         config: PqtConfig.defaults(),
         errorMessage: 'Could not read $configFileName: ${e.message}',
       );
-      _cache[rootPath] = _CacheEntry(modified, size, result);
-      return result;
+    }
+  }
+
+  /// Extracts and parses the `pqt_dart:` section of the
+  /// `analysis_options.yaml` [file]. An absent section — or an absent file —
+  /// yields defaults without an error; an unreadable, unparseable or invalid
+  /// one yields the defaults plus an error message.
+  ConfigResult _loadAnalysisOptionsSection(File file) {
+    final String text;
+    try {
+      text = file.readAsStringSync();
+    } on FileSystemException catch (e) {
+      return ConfigResult(
+        config: PqtConfig.defaults(),
+        errorMessage: 'Could not read $analysisOptionsFileName: ${e.message}',
+      );
+    }
+
+    final dynamic doc;
+    try {
+      doc = loadYaml(text);
+    } on YamlException catch (e) {
+      return ConfigResult(
+        config: PqtConfig.defaults(),
+        errorMessage: 'Could not parse $analysisOptionsFileName: ${e.message}',
+      );
+    }
+    if (doc == null) {
+      return ConfigResult(config: PqtConfig.defaults());
+    }
+    if (doc is! Map) {
+      return ConfigResult(
+        config: PqtConfig.defaults(),
+        errorMessage: 'top level of $analysisOptionsFileName must be a mapping',
+      );
+    }
+
+    // Keys are stringified while scanning: YAML map keys are scalars, and
+    // this mirrors PqtConfig.parseDocument's key handling.
+    dynamic section;
+    for (final entry in doc.entries) {
+      if ('${entry.key}' == configSectionName) {
+        section = entry.value;
+        break;
+      }
+    }
+    if (section == null) {
+      return ConfigResult(config: PqtConfig.defaults());
+    }
+
+    try {
+      return ConfigResult(
+        config: PqtConfig.parseDocument(
+          section,
+          where: '$analysisOptionsFileName ($configSectionName section)',
+        ),
+      );
+    } on PqtConfigException catch (e) {
+      return ConfigResult(
+        config: PqtConfig.defaults(),
+        errorMessage: e.message,
+      );
     }
   }
 }
 
 class _CacheEntry {
-  final DateTime modified;
-  final int size;
+  final _FileState yamlState;
+  final _FileState aoState;
   final ConfigResult result;
 
-  _CacheEntry(this.modified, this.size, this.result);
+  _CacheEntry(this.yamlState, this.aoState, this.result);
 }
