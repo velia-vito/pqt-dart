@@ -145,121 +145,21 @@ class PqtConfig {
   /// Throws [PqtConfigException] on any violation.
   factory PqtConfig.parseYaml(String source, {String? origin}) {
     final where = origin ?? 'pqt_dart.yaml';
-
-    final dynamic doc;
-    try {
-      doc = loadYaml(source);
-    } on YamlException catch (e) {
-      throw PqtConfigException('malformed YAML in $where: ${e.message}');
-    }
-
-    final defaults = PqtConfig.defaults();
-    if (doc == null) return defaults;
+    final doc = _loadYaml(source, where);
+    if (doc == null) return PqtConfig.defaults();
     if (doc is! Map) {
       throw PqtConfigException('top level of $where must be a mapping');
     }
-
-    var paths = defaults._paths;
-    var exclude = defaults._exclude;
-    final enabled = Map<String, bool>.of(defaults._enabled);
-    final limits = Map<String, int>.of(defaults._limits);
-    var checkPrivateDocs = defaults._checkPrivateDocs;
-    var duplicationLimitPercent = defaults._duplicationLimitPercent;
-    var duplicationMinTokens = defaults._duplicationMinTokens;
-
+    final acc = _Accumulator(PqtConfig.defaults());
     for (final entry in doc.entries) {
       final key = '${entry.key}';
       switch (key) {
         case 'paths':
-          paths = _stringList(entry.value, 'paths', where);
+          acc.paths = _stringList(entry.value, 'paths', where);
         case 'exclude':
-          exclude = _stringList(entry.value, 'exclude', where);
+          acc.exclude = _stringList(entry.value, 'exclude', where);
         case 'gates':
-          final gates = entry.value;
-          if (gates == null) break;
-          if (gates is! Map) {
-            throw PqtConfigException('gates in $where must be a mapping');
-          }
-          for (final gateEntry in gates.entries) {
-            final gate = '${gateEntry.key}';
-            if (!gateNames.contains(gate)) {
-              throw PqtConfigException(
-                'unknown gate "$gate" in $where '
-                '(known gates: ${gateNames.join(', ')})',
-              );
-            }
-            final spec = gateEntry.value;
-            if (spec == null) continue;
-            if (spec is! Map) {
-              throw PqtConfigException(
-                'gates.$gate in $where must be a mapping',
-              );
-            }
-
-            final allowedKeys = switch (gate) {
-              'doc_comment' => const ['enabled', 'check_private'],
-              'duplication' => const ['enabled', 'limit_percent', 'min_tokens'],
-              _ => const ['enabled', 'limit'],
-            };
-
-            bool? enabledValue;
-            int? limitValue;
-            bool? checkPrivateValue;
-            num? percentValue;
-            int? minTokensValue;
-
-            for (final specEntry in spec.entries) {
-              final specKey = '${specEntry.key}';
-              if (!allowedKeys.contains(specKey)) {
-                throw PqtConfigException(
-                  'unknown key "$specKey" under gates.$gate in $where '
-                  '(allowed: ${allowedKeys.join(', ')})',
-                );
-              }
-              switch (specKey) {
-                case 'enabled':
-                  if (specEntry.value is! bool) {
-                    throw PqtConfigException(
-                      'gates.$gate.enabled in $where must be a bool',
-                    );
-                  }
-                  enabledValue = specEntry.value as bool;
-                case 'limit':
-                  limitValue = _zeroAllowedGates.contains(gate)
-                      ? _nonNegativeInt(
-                          specEntry.value,
-                          'gates.$gate.limit',
-                          where,
-                        )
-                      : _positiveInt(
-                          specEntry.value,
-                          'gates.$gate.limit',
-                          where,
-                        );
-                case 'check_private':
-                  if (specEntry.value is! bool) {
-                    throw PqtConfigException(
-                      'gates.$gate.check_private in $where must be a bool',
-                    );
-                  }
-                  checkPrivateValue = specEntry.value as bool;
-                case 'limit_percent':
-                  percentValue = _percent(specEntry.value, where);
-                case 'min_tokens':
-                  minTokensValue = _positiveInt(
-                    specEntry.value,
-                    'gates.$gate.min_tokens',
-                    where,
-                  );
-              }
-            }
-
-            if (enabledValue != null) enabled[gate] = enabledValue;
-            if (limitValue != null) limits[gate] = limitValue;
-            if (checkPrivateValue != null) checkPrivateDocs = checkPrivateValue;
-            if (percentValue != null) duplicationLimitPercent = percentValue;
-            if (minTokensValue != null) duplicationMinTokens = minTokensValue;
-          }
+          _parseGates(entry.value, where, acc);
         default:
           throw PqtConfigException(
             'unknown top-level key "$key" in $where '
@@ -267,16 +167,110 @@ class PqtConfig {
           );
       }
     }
+    return acc.build();
+  }
 
-    return PqtConfig._(
-      paths: paths,
-      exclude: exclude,
-      enabled: enabled,
-      limits: limits,
-      checkPrivateDocs: checkPrivateDocs,
-      duplicationLimitPercent: duplicationLimitPercent,
-      duplicationMinTokens: duplicationMinTokens,
-    );
+  static dynamic _loadYaml(String source, String where) {
+    try {
+      return loadYaml(source);
+    } on YamlException catch (e) {
+      throw PqtConfigException('malformed YAML in $where: ${e.message}');
+    }
+  }
+
+  /// Handles `gates:` — a null value skips (defaults kept), a non-mapping
+  /// throws.
+  static void _parseGates(dynamic gates, String where, _Accumulator acc) {
+    if (gates == null) return;
+    if (gates is! Map) {
+      throw PqtConfigException('gates in $where must be a mapping');
+    }
+    for (final gateEntry in gates.entries) {
+      final gate = '${gateEntry.key}';
+      if (!gateNames.contains(gate)) {
+        throw PqtConfigException(
+          'unknown gate "$gate" in $where '
+          '(known gates: ${gateNames.join(', ')})',
+        );
+      }
+      _applyGateSpec(gate, gateEntry.value, where, acc);
+    }
+  }
+
+  /// Validates one gate's spec map and applies its values to [acc]. A null
+  /// spec skips the gate (defaults kept).
+  static void _applyGateSpec(
+    String gate,
+    dynamic spec,
+    String where,
+    _Accumulator acc,
+  ) {
+    if (spec == null) return;
+    if (spec is! Map) {
+      throw PqtConfigException('gates.$gate in $where must be a mapping');
+    }
+    final allowedKeys = switch (gate) {
+      'doc_comment' => const ['enabled', 'check_private'],
+      'duplication' => const ['enabled', 'limit_percent', 'min_tokens'],
+      _ => const ['enabled', 'limit'],
+    };
+    final values = _GateValues();
+    for (final specEntry in spec.entries) {
+      final specKey = '${specEntry.key}';
+      if (!allowedKeys.contains(specKey)) {
+        throw PqtConfigException(
+          'unknown key "$specKey" under gates.$gate in $where '
+          '(allowed: ${allowedKeys.join(', ')})',
+        );
+      }
+      _applySpecKey(gate, specKey, specEntry.value, where, values);
+    }
+    if (values.enabled != null) acc.enabled[gate] = values.enabled!;
+    if (values.limit != null) acc.limits[gate] = values.limit!;
+    if (values.checkPrivate != null) {
+      acc.checkPrivateDocs = values.checkPrivate!;
+    }
+    if (values.percent != null) {
+      acc.duplicationLimitPercent = values.percent!;
+    }
+    if (values.minTokens != null) {
+      acc.duplicationMinTokens = values.minTokens!;
+    }
+  }
+
+  /// Parses one spec entry's value for [gate] into [values]. The spec key
+  /// is already validated against the gate's allowed keys by the caller.
+  static void _applySpecKey(
+    String gate,
+    String specKey,
+    dynamic value,
+    String where,
+    _GateValues values,
+  ) {
+    switch (specKey) {
+      case 'enabled':
+        if (value is! bool) {
+          throw PqtConfigException(
+            'gates.$gate.enabled in $where must be a bool',
+          );
+        }
+        values.enabled = value;
+      case 'limit':
+        values.limit = _zeroAllowedGates.contains(gate)
+            ? _nonNegativeInt(value, 'gates.$gate.limit', where)
+            : _positiveInt(value, 'gates.$gate.limit', where);
+      case 'check_private':
+        if (value is! bool) {
+          throw PqtConfigException(
+            'gates.$gate.check_private in $where must be a bool',
+          );
+        }
+        values.checkPrivate = value;
+      case 'limit_percent':
+        values.percent = _percent(value, where);
+      case 'min_tokens':
+        values.minTokens = _positiveInt(value, 'gates.$gate.min_tokens', where);
+    }
   }
 
   static List<String> _stringList(dynamic value, String key, String where) {
@@ -360,4 +354,44 @@ class PqtConfig {
 
   /// Whether private/local named functions require doc comments.
   bool get checkPrivateDocs => _checkPrivateDocs;
+}
+
+/// Mutable parse accumulator: starts from the defaults, receives validated
+/// values from [PqtConfig.parseYaml]'s helpers, builds the final config.
+class _Accumulator {
+  List<String> paths;
+  List<String> exclude;
+  bool checkPrivateDocs;
+  num duplicationLimitPercent;
+  int duplicationMinTokens;
+  final Map<String, bool> enabled;
+  final Map<String, int> limits;
+
+  _Accumulator(PqtConfig defaults)
+    : paths = defaults._paths,
+      exclude = defaults._exclude,
+      checkPrivateDocs = defaults._checkPrivateDocs,
+      duplicationLimitPercent = defaults._duplicationLimitPercent,
+      duplicationMinTokens = defaults._duplicationMinTokens,
+      enabled = Map<String, bool>.of(defaults._enabled),
+      limits = Map<String, int>.of(defaults._limits);
+
+  PqtConfig build() => PqtConfig._(
+    paths: paths,
+    exclude: exclude,
+    enabled: enabled,
+    limits: limits,
+    checkPrivateDocs: checkPrivateDocs,
+    duplicationLimitPercent: duplicationLimitPercent,
+    duplicationMinTokens: duplicationMinTokens,
+  );
+}
+
+/// One gate spec's validated values (null = key not present).
+class _GateValues {
+  bool? enabled;
+  int? limit;
+  bool? checkPrivate;
+  num? percent;
+  int? minTokens;
 }
