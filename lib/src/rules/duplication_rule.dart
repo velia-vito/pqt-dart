@@ -53,7 +53,12 @@ class DuplicationRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// Injected configuration, or null to consult `pqt_dart.yaml` at
+  /// analysis time (tests only).
   final PqtConfig? _config;
+
+  /// Injected duplicate store, or null to use the process-wide store for
+  /// the analyzed package root (tests only).
   final DuplicateStore? _store;
 
   /// Creates the rule.
@@ -63,11 +68,18 @@ class DuplicationRule extends AnalysisRule {
   /// [store] argument is omitted, the process-wide store for the analyzed
   /// package root is used. Both arguments exist for tests. The arguments
   /// are positional so the private fields can use initializing formals.
-  DuplicationRule([this._config, this._store])
-    : super(
-        name: 'pqt_duplication',
-        description: 'Duplicated-token share per file.',
-      );
+  DuplicationRule([
+    /// Injected configuration, or null to consult `pqt_dart.yaml` at
+    /// analysis time (tests only).
+    this._config,
+
+    /// Injected duplicate store, or null to use the process-wide store
+    /// for the analyzed package root (tests only).
+    this._store,
+  ]) : super(
+         name: 'pqt_duplication',
+         description: 'Duplicated-token share per file.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -96,30 +108,62 @@ class DuplicationRule extends AnalysisRule {
 
   /// The process-wide store for the analyzed package root, or null when
   /// the unit lives outside any package (no cross-file matching).
-  static DuplicateStore? _storeFor(RuleContext context) {
+  static DuplicateStore? _storeFor(
+    /// The analysis context used to locate the package root.
+    RuleContext context,
+  ) {
     final rootPath = context.package?.root.path;
     if (rootPath == null) return null;
     return duplicateStoreFor(rootPath);
   }
 }
 
+/// Hashes every [minTokens]-token window of a file and reports the file's
+/// duplicated-token share once it exceeds the configured limit.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule instance whose diagnostics are reported.
   final DuplicationRule rule;
+
+  /// The configured limit; the gate fires when the share EXCEEDS it.
   final num limitPercent;
+
+  /// The k-gram window size; clones shorter than this are invisible.
   final int minTokens;
+
+  /// The process-wide fingerprint store for cross-file matching, or null
+  /// when the unit lives outside any package (in-file matching only).
   final DuplicateStore? store;
+
+  /// The analysis context used to locate source positions.
   final RuleContext context;
 
+  /// Creates the visitor for one file's analysis.
   _Visitor(
+    /// The rule instance whose diagnostics are reported.
     this.rule,
+
+    /// The configured limit in percent.
     this.limitPercent,
+
+    /// The k-gram window size in tokens.
     this.minTokens,
+
+    /// The fingerprint store for cross-file matching, or null for
+    /// in-file matching only.
     this.store,
+
+    /// The analysis context used to locate source positions.
     this.context,
   );
 
+  /// Gates this file: hashes its token windows, marks the tokens covered
+  /// by a clone window, and reports once when the duplicated-token share
+  /// exceeds [limitPercent].
   @override
-  void visitCompilationUnit(CompilationUnit node) {
+  void visitCompilationUnit(
+    /// The file being analyzed.
+    CompilationUnit node,
+  ) {
     final tokens = extractTokens(node);
     final total = tokens.length;
     // A clone of at least minTokens tokens cannot exist in a smaller file.

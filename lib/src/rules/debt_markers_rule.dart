@@ -46,6 +46,8 @@ class DebtMarkersRule extends AnalysisRule {
   /// The four markers, matched case-sensitively at word boundaries.
   static final _marker = RegExp(r'\b(TODO|FIXME|HACK|XXX)\b');
 
+  /// The optional config override passed to the constructor; when
+  /// `null`, the project's `pqt_dart.yaml` is consulted instead.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -53,8 +55,11 @@ class DebtMarkersRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  DebtMarkersRule([this._config])
-    : super(name: 'pqt_debt_markers', description: 'Debt markers per file.');
+  DebtMarkersRule([
+    /// The optional config override, or `null` to consult the project's
+    /// `pqt_dart.yaml` at analysis time.
+    this._config,
+  ]) : super(name: 'pqt_debt_markers', description: 'Debt markers per file.');
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -73,14 +78,33 @@ class DebtMarkersRule extends AnalysisRule {
   }
 }
 
+/// Walks the unit's token chain and counts the debt markers (TODO,
+/// FIXME, HACK, XXX) in its comments, reporting the unit when the
+/// count exceeds the limit.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule that reports the debt-marker violation.
   final DebtMarkersRule rule;
+
+  /// The maximum number of debt-marker comments allowed per file.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Binds the owning rule and the limit this visitor checks against.
+  _Visitor(
+    /// The rule that reports the violation when the limit is exceeded.
+    this.rule,
 
+    /// The maximum number of debt-marker comments allowed per file.
+    this.limit,
+  );
+
+  /// Reports the unit at its first code token (or at the first comment
+  /// when the file has no code) when the number of debt-marker comments
+  /// exceeds the limit.
   @override
-  void visitCompilationUnit(CompilationUnit node) {
+  void visitCompilationUnit(
+    /// The visited compilation unit whose comments are scanned.
+    CompilationUnit node,
+  ) {
     var markers = 0;
     Token? anchor;
     Token? firstComment;

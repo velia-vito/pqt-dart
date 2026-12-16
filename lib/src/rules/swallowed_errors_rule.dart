@@ -63,6 +63,8 @@ class SwallowedErrorsRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// Pre-resolved project configuration; `null` falls back to reading
+  /// `pqt_dart.yaml` at analysis time.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -70,11 +72,14 @@ class SwallowedErrorsRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  SwallowedErrorsRule([this._config])
-    : super(
-        name: 'pqt_swallowed_errors',
-        description: 'Catch clauses that swallow the exception per function.',
-      );
+  SwallowedErrorsRule([
+    /// Pre-resolved project configuration; `null` falls back to reading
+    /// `pqt_dart.yaml` at analysis time.
+    this._config,
+  ]) : super(
+         name: 'pqt_swallowed_errors',
+         description: 'Catch clauses that swallow the exception per function.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -98,36 +103,72 @@ class SwallowedErrorsRule extends AnalysisRule {
   }
 }
 
+/// Visits declaration bodies and counts the exceptions they swallow.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule that receives the finding when the limit is exceeded.
   final SwallowedErrorsRule rule;
+
+  /// Maximum number of swallowed exceptions tolerated before reporting.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  _Visitor(
+    /// The rule that receives the finding when the limit is exceeded.
+    this.rule,
 
-  @override
-  void visitFunctionDeclaration(FunctionDeclaration node) =>
-      _measure(node, nameToken: node.name);
+    /// Maximum number of swallowed exceptions tolerated before reporting.
+    this.limit,
+  );
 
+  /// Measures swallowed exceptions inside the function/method/constructor body.
   @override
-  void visitMethodDeclaration(MethodDeclaration node) =>
-      _measure(node, nameToken: node.name);
+  void visitFunctionDeclaration(
+    /// The function declaration node being visited.
+    FunctionDeclaration node,
+  ) => _measure(node, nameToken: node.name);
 
+  /// Measures swallowed exceptions inside the function/method/constructor body.
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) =>
-      _measure(node, sourceRange: node.errorRange);
+  void visitMethodDeclaration(
+    /// The method declaration node being visited.
+    MethodDeclaration node,
+  ) => _measure(node, nameToken: node.name);
 
+  /// Measures swallowed exceptions inside the function/method/constructor body.
   @override
-  void visitFunctionExpression(FunctionExpression node) {
+  void visitConstructorDeclaration(
+    /// The constructor declaration node being visited.
+    ConstructorDeclaration node,
+  ) => _measure(node, sourceRange: node.errorRange);
+
+  /// Measures swallowed exceptions inside a standalone closure body.
+  @override
+  void visitFunctionExpression(
+    /// The function expression node being visited.
+    FunctionExpression node,
+  ) {
     // A closure inside a named declaration folds into that declaration;
     // only the outermost standalone closure gets its own measurement.
     if (!isStandaloneFunctionExpression(node)) return;
     _measure(node);
   }
 
-  void _measure(AstNode scope, {Token? nameToken, SourceRange? sourceRange}) {
+  /// Measures swallowed exceptions inside the given scope.
+  void _measure(
+    /// The declaration scope whose body is searched.
+    AstNode scope, {
+
+    /// Optional name token used to report the finding.
+    Token? nameToken,
+
+    /// Explicit source range override for the report.
+    SourceRange? sourceRange,
+  }) {
     var count = 0;
     for (final child in scope.childEntities.whereType<AstNode>()) {
-      _collect(child, (clause) {
+      _collect(child, (
+        /// The catch clause found during the walk.
+        clause,
+      ) {
         if (_isSwallowed(clause)) count++;
       });
     }
@@ -141,7 +182,14 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
   }
 
-  void _collect(AstNode node, void Function(CatchClause) onCatch) {
+  /// Walks the subtree below the given node, reporting every catch clause found.
+  void _collect(
+    /// The AST node whose descendants are walked.
+    AstNode node,
+
+    /// Callback invoked for every catch clause found.
+    void Function(CatchClause) onCatch,
+  ) {
     if (node is CatchClause) {
       onCatch(node);
     }
@@ -154,7 +202,11 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
   }
 
-  static bool _isSwallowed(CatchClause clause) {
+  /// Returns whether the given catch clause swallows its exception.
+  static bool _isSwallowed(
+    /// The catch clause to inspect.
+    CatchClause clause,
+  ) {
     // Empty or comment-only body: comments are not statements, so an
     // empty statement list covers both forms.
     if (clause.body.statements.isEmpty) return true;
@@ -173,7 +225,11 @@ class _Visitor extends SimpleAstVisitor<void> {
     return !_containsUse(clause.body, element);
   }
 
-  static bool _containsThrowOrRethrow(AstNode node) {
+  /// Returns whether the given subtree contains a throw or rethrow statement.
+  static bool _containsThrowOrRethrow(
+    /// The AST subtree to search.
+    AstNode node,
+  ) {
     if (node is ThrowExpression || node is RethrowExpression) return true;
     for (final child in node.childEntities.whereType<AstNode>()) {
       if (_containsThrowOrRethrow(child)) return true;
@@ -181,7 +237,14 @@ class _Visitor extends SimpleAstVisitor<void> {
     return false;
   }
 
-  static bool _containsUse(AstNode node, Element element) {
+  /// Returns whether the given subtree uses the given element.
+  static bool _containsUse(
+    /// The AST subtree to search.
+    AstNode node,
+
+    /// The element whose usage is searched for.
+    Element element,
+  ) {
     if (node is Identifier && node.element == element) return true;
     for (final child in node.childEntities.whereType<AstNode>()) {
       if (_containsUse(child, element)) return true;

@@ -25,10 +25,31 @@ bool scopeMatches(String pattern, String slashPath) {
   return _matchesGlob(patternSegments, pathSegments, 0, 0);
 }
 
-List<String> _segments(String path) =>
-    path.split('/').where((segment) => segment.isNotEmpty).toList();
+/// Splits [path] on `/`, dropping empty segments (from leading,
+/// trailing, or duplicated slashes).
+List<String> _segments(
+  /// The slash-normalized path to split.
+  String path,
+) => path
+    .split('/')
+    .where(
+      (
+        /// One candidate segment; empty candidates are dropped.
+        segment,
+      ) => segment.isNotEmpty,
+    )
+    .toList();
 
-bool _matchesPrefix(List<String> pattern, List<String> path) {
+/// Strict segment-wise prefix match: every pattern segment must equal
+/// the corresponding path segment. A pattern longer than the path can
+/// never match.
+bool _matchesPrefix(
+  /// Pattern segments (no glob wildcards).
+  List<String> pattern,
+
+  /// Slash-split path segments.
+  List<String> path,
+) {
   if (pattern.length > path.length) return false;
   for (var i = 0; i < pattern.length; i++) {
     if (pattern[i] != path[i]) return false;
@@ -37,7 +58,19 @@ bool _matchesPrefix(List<String> pattern, List<String> path) {
 }
 
 /// Segment-wise glob match starting at [patternIndex]/[pathIndex].
-bool _matchesGlob(List<String> pattern, List<String> path, int pi, int si) {
+bool _matchesGlob(
+  /// Pattern segments; `**` spans zero or more path segments.
+  List<String> pattern,
+
+  /// Slash-split path segments being matched.
+  List<String> path,
+
+  /// Index of the next unconsumed pattern segment.
+  int pi,
+
+  /// Index of the next unconsumed path segment.
+  int si,
+) {
   while (pi < pattern.length && si < path.length) {
     if (pattern[pi] == '**') {
       // Consume zero or more path segments, then retry the tail.
@@ -60,7 +93,13 @@ bool _matchesGlob(List<String> pattern, List<String> path, int pi, int si) {
 
 /// Single-segment wildcard match: `*` = any run of characters, `?` =
 /// exactly one character. Iterative with star backtracking.
-bool _matchesSegment(String pattern, String input) {
+bool _matchesSegment(
+  /// The single-segment pattern, possibly containing `*`/`?` wildcards.
+  String pattern,
+
+  /// The single path segment to test against [pattern].
+  String input,
+) {
   var p = 0;
   var s = 0;
   var star = -1;

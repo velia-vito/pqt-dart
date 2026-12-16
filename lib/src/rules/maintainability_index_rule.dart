@@ -52,6 +52,8 @@ class MaintainabilityIndexRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// The explicit configuration override, or `null` to consult the
+  /// project's `pqt_dart.yaml` at analysis time.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -59,11 +61,14 @@ class MaintainabilityIndexRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  MaintainabilityIndexRule([this._config])
-    : super(
-        name: 'pqt_maintainability_index',
-        description: 'Maintainability index per function.',
-      );
+  MaintainabilityIndexRule([
+    /// The explicit configuration override, or `null` to consult the
+    /// project's `pqt_dart.yaml` at analysis time.
+    this._config,
+  ]) : super(
+         name: 'pqt_maintainability_index',
+         description: 'Maintainability index per function.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -87,25 +92,55 @@ class MaintainabilityIndexRule extends AnalysisRule {
   }
 }
 
+/// Measures each function's Maintainability Index and reports the
+/// declarations that fall below the limit.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule used to report below-limit maintainability index.
   final MaintainabilityIndexRule rule;
+
+  /// The configured maintainability index limit.
   final int limit;
+
+  /// The analysis context providing the current compilation unit.
   final RuleContext _context;
 
-  _Visitor(this.rule, this.limit, this._context);
+  /// Binds the reporting rule, the configured limit, and the analysis
+  /// context for one measurement pass.
+  _Visitor(
+    /// The rule used to report below-limit maintainability index.
+    this.rule,
 
+    /// The configured maintainability index limit.
+    this.limit,
+
+    /// The analysis context providing the current compilation unit.
+    this._context,
+  );
+
+  /// Measures a named function declaration's maintainability index.
   @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
+  void visitFunctionDeclaration(
+    /// The declaration whose function-expression body is measured.
+    FunctionDeclaration node,
+  ) {
     _measure(node, node.functionExpression.body, nameToken: node.name);
   }
 
+  /// Measures a method declaration's maintainability index.
   @override
-  void visitMethodDeclaration(MethodDeclaration node) {
+  void visitMethodDeclaration(
+    /// The declaration whose body is measured.
+    MethodDeclaration node,
+  ) {
     _measure(node, node.body, nameToken: node.name);
   }
 
+  /// Measures a constructor declaration's maintainability index.
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) {
+  void visitConstructorDeclaration(
+    /// The declaration whose body is measured.
+    ConstructorDeclaration node,
+  ) {
     // An unnamed constructor's `name` is null (its name is the class
     // name); `errorRange` spans the constructor's name portion -- the
     // class name when unnamed, the full `Class.name` when named -- so
@@ -113,18 +148,33 @@ class _Visitor extends SimpleAstVisitor<void> {
     _measure(node, node.body, sourceRange: node.errorRange);
   }
 
+  /// Measures a standalone function expression's maintainability index.
   @override
-  void visitFunctionExpression(FunctionExpression node) {
+  void visitFunctionExpression(
+    /// The expression to measure when it stands alone.
+    FunctionExpression node,
+  ) {
     // A closure inside a named declaration folds into that declaration's
     // measures; only the outermost standalone closure gets its own.
     if (!isStandaloneFunctionExpression(node)) return;
     _measure(node, node.body);
   }
 
+  /// Measures [body]'s maintainability index and reports when it falls
+  /// below the limit, anchoring the diagnostic at [sourceRange],
+  /// [nameToken], or [node] in that order of preference.
   void _measure(
+    /// The declaration whose volume and lines of code are measured, and
+    /// the diagnostic's fallback anchor.
     AstNode node,
+
+    /// The body whose cyclomatic complexity is measured; `null` skips the check.
     AstNode? body, {
+
+    /// Token the diagnostic is anchored at, when non-synthetic.
     Token? nameToken,
+
+    /// Explicit range for the diagnostic, taking precedence over the others.
     SourceRange? sourceRange,
   }) {
     // Defensive: on analyzer 14.7.0 even bodyless forms carry a
@@ -159,7 +209,16 @@ class _Visitor extends SimpleAstVisitor<void> {
 }
 
 /// The community-normalized Coleman-style index, clamped to 0..100.
-double _maintainabilityIndex(double volume, int complexity, int sloc) {
+double _maintainabilityIndex(
+  /// Halstead volume of the measured body.
+  double volume,
+
+  /// Cyclomatic complexity of the measured body.
+  int complexity,
+
+  /// Lines of code in the declaration's span.
+  int sloc,
+) {
   final raw =
       171 -
       5.2 * math.log(volume) -

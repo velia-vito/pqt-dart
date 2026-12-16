@@ -45,6 +45,7 @@ class CognitiveComplexityRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// The explicit rule configuration, or null to consult `pqt_dart.yaml`.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -53,11 +54,14 @@ class CognitiveComplexityRule extends AnalysisRule {
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is positional
   /// so the private field can use an initializing formal (named parameters may
   /// not start with `_`).
-  CognitiveComplexityRule([this._config])
-    : super(
-        name: 'pqt_cognitive_complexity',
-        description: 'Cognitive complexity per function.',
-      );
+  CognitiveComplexityRule([
+    /// The configuration to use; when omitted, the project's `pqt_dart.yaml`
+    /// is consulted at analysis time.
+    this._config,
+  ]) : super(
+         name: 'pqt_cognitive_complexity',
+         description: 'Cognitive complexity per function.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -80,24 +84,47 @@ class CognitiveComplexityRule extends AnalysisRule {
   }
 }
 
+/// Scores every function-like node it visits against the complexity limit.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule that reports the diagnostics.
   final CognitiveComplexityRule rule;
+
+  /// The maximum allowed cognitive complexity.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Binds the reporting [rule] and the [limit] to score against.
+  _Visitor(
+    /// The rule that reports the diagnostics.
+    this.rule,
 
+    /// The maximum allowed cognitive complexity.
+    this.limit,
+  );
+
+  /// Scores a [FunctionDeclaration] against the complexity limit.
   @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
+  void visitFunctionDeclaration(
+    /// The declaration to measure.
+    FunctionDeclaration node,
+  ) {
     _measure(node, node.functionExpression.body, nameToken: node.name);
   }
 
+  /// Scores a [MethodDeclaration] against the complexity limit.
   @override
-  void visitMethodDeclaration(MethodDeclaration node) {
+  void visitMethodDeclaration(
+    /// The declaration to measure.
+    MethodDeclaration node,
+  ) {
     _measure(node, node.body, nameToken: node.name);
   }
 
+  /// Scores a [ConstructorDeclaration] against the complexity limit.
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) {
+  void visitConstructorDeclaration(
+    /// The declaration to measure.
+    ConstructorDeclaration node,
+  ) {
     // An unnamed constructor's `name` is null (its name is the class name);
     // `errorRange` spans the constructor's name portion -- the class name
     // when unnamed, the full `Class.name` when named -- so the diagnostic
@@ -105,16 +132,33 @@ class _Visitor extends SimpleAstVisitor<void> {
     _measure(node, node.body, sourceRange: node.errorRange);
   }
 
+  /// Scores a standalone [FunctionExpression] against the complexity limit.
   @override
-  void visitFunctionExpression(FunctionExpression node) {
+  void visitFunctionExpression(
+    /// The expression to measure.
+    FunctionExpression node,
+  ) {
     if (!isStandaloneFunctionExpression(node)) return;
     _measure(node, node.body);
   }
 
+  /// Measures the body of [node] and reports when its score exceeds [limit].
+  ///
+  /// The diagnostic is placed at [sourceRange] when given, otherwise at
+  /// [nameToken] when a real name token is available, otherwise at [node]
+  /// itself. A null [body] skips measuring.
   void _measure(
+    /// The declaration whose body is being measured.
     AstNode node,
+
+    /// The function body to score; null skips measuring.
     AstNode? body, {
+
+    /// The token the function's name is reported at, when available.
     Token? nameToken,
+
+    /// An explicit source range to report at, taking precedence over
+    /// [nameToken].
     SourceRange? sourceRange,
   }) {
     if (body == null) return;
@@ -137,18 +181,38 @@ class _Visitor extends SimpleAstVisitor<void> {
 
 /// Computes the cognitive complexity of a single function body.
 class _Scorer {
+  /// The element of the function being measured, used to detect recursion.
   final Element? _selfElement;
+
+  /// The accumulated cognitive complexity score.
   int _score = 0;
+
+  /// Whether a self-recursive call has already been counted.
   bool _countedRecursion = false;
 
-  _Scorer(this._selfElement);
+  /// Binds the scorer to the element of the function being measured.
+  _Scorer(
+    /// The element of the function being measured.
+    this._selfElement,
+  );
 
-  int run(AstNode body) {
+  /// Scores [body] and returns the total complexity.
+  int run(
+    /// The function body to score.
+    AstNode body,
+  ) {
     _visit(body, 0);
     return _score;
   }
 
-  void _visit(AstNode node, int depth) {
+  /// Adds the increments for [node] at the current nesting [depth].
+  void _visit(
+    /// The node to score.
+    AstNode node,
+
+    /// The current nesting depth, added to each increment.
+    int depth,
+  ) {
     // Nested named functions are measured independently; their bodies never
     // contribute to the enclosing function's score.
     if (node is FunctionDeclaration ||
@@ -206,7 +270,13 @@ class _Scorer {
   /// Handles the `else` part of an [IfStatement] at the if's own [depth]:
   /// a chained `else if` adds a flat increment without nesting, while a
   /// plain `else` body sits one level deeper like the `if` body.
-  void _visitElseChain(AstNode? elseStatement, int depth) {
+  void _visitElseChain(
+    /// The `else` statement to handle, or null.
+    AstNode? elseStatement,
+
+    /// The if's own nesting depth.
+    int depth,
+  ) {
     if (elseStatement == null) return;
     if (elseStatement is IfStatement) {
       _score += 1;
@@ -217,7 +287,15 @@ class _Scorer {
     _visit(elseStatement, depth + 1);
   }
 
-  void _visitBinaryOperator(BinaryExpression node, int depth) {
+  /// Counts [node]'s logical-operator run at [depth] and scores its
+  /// operands.
+  void _visitBinaryOperator(
+    /// The binary expression to score.
+    BinaryExpression node,
+
+    /// The current nesting depth.
+    int depth,
+  ) {
     final type = node.operator.type;
     if (type == TokenType.AMPERSAND_AMPERSAND || type == TokenType.BAR_BAR) {
       // Count each maximal run of identical logical operators once.
@@ -229,7 +307,11 @@ class _Scorer {
     _visitChildren(node, depth);
   }
 
-  void _visitIdentifier(Identifier node) {
+  /// Counts a self-recursive call through [node] at most once.
+  void _visitIdentifier(
+    /// The identifier to check for recursion.
+    Identifier node,
+  ) {
     if (!_countedRecursion &&
         _selfElement != null &&
         node.element == _selfElement) {
@@ -238,7 +320,14 @@ class _Scorer {
     }
   }
 
-  void _visitChildren(AstNode node, int depth) {
+  /// Scores every child of [node] at the same [depth].
+  void _visitChildren(
+    /// The node whose children are scored.
+    AstNode node,
+
+    /// The nesting depth passed on to the children.
+    int depth,
+  ) {
     for (final child in node.childEntities.whereType<AstNode>()) {
       _visit(child, depth);
     }

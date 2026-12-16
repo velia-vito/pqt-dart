@@ -32,16 +32,25 @@ class DuplicateStore {
 
   final String rootPath;
 
+  /// Loaded fingerprint entries, keyed by absolute file path.
   final Map<String, _Entry> _entries = {};
+
+  /// Inverted index: k-gram hash → number of files containing it.
   final Map<int, int> _index = {};
+
+  /// Whether this session has loaded the store at least once.
   bool _loaded = false;
+
+  /// The `min_tokens` the current load used; a change forces a reload.
   int _loadedMinTokens = 0;
 
   /// Creates a store for the project rooted at [rootPath].
   DuplicateStore(this.rootPath);
 
+  /// The cache directory at the project root.
   Directory get _cacheDir => Directory(p.join(rootPath, cacheDirName));
 
+  /// The entry directory inside [cacheDirName].
   Directory get _entriesDir =>
       Directory(p.join(_cacheDir.path, entriesDirName));
 
@@ -107,7 +116,16 @@ class DuplicateStore {
 
   // Cache problems must never crash analysis: degradation is intentional.
   // ignore: pqt_dart/pqt_swallowed_errors
-  void _loadEntries(int minTokens, String? exceptPath) {
+  /// Loads every entry file from disk, self-healing as it goes: corrupt
+  /// or orphaned entries are dropped, stat mismatches are verified by
+  /// content hash, and a changed `minTokens` re-tokenizes the file.
+  void _loadEntries(
+    /// The k-gram size fingerprints must match.
+    int minTokens,
+
+    /// Path whose rescan the caller handles itself (see [ensureLoaded]).
+    String? exceptPath,
+  ) {
     if (!_entriesDir.existsSync()) return;
     final List<File> files;
     try {
@@ -181,7 +199,16 @@ class DuplicateStore {
   /// Re-tokenizes [path] (parse-only) under [minTokens]; returns null
   /// (and leaves the caller to drop the entry) when unreadable or
   /// unparseable.
-  _Entry? _rescan(String path, int minTokens, {String? content}) {
+  _Entry? _rescan(
+    /// File to re-tokenize from disk.
+    String path,
+
+    /// The k-gram size for the fresh fingerprints.
+    int minTokens, {
+
+    /// Pre-read content; skips the disk read when supplied.
+    String? content,
+  }) {
     final text = content ?? _readQuietly(path);
     if (text == null) return null;
     final tokens = _parse(text, path);
@@ -199,7 +226,15 @@ class DuplicateStore {
   // Unparseable content degrades to null (the caller treats it as "no
   // fingerprint"): never crash the analysis.
   // ignore: pqt_dart/pqt_swallowed_errors
-  static List<SourceToken>? _parse(String content, String path) {
+  /// Tokenizes [content] for duplicate detection; [path] only names the
+  /// parse target. Unparseable content returns null (see above).
+  static List<SourceToken>? _parse(
+    /// Source text to tokenize.
+    String content,
+
+    /// Path the content came from; used for parse diagnostics only.
+    String path,
+  ) {
     try {
       final result = parseString(
         content: content,
@@ -214,13 +249,21 @@ class DuplicateStore {
     }
   }
 
-  void _addToIndex(List<int> grams) {
+  /// Adds [grams] to the index; each distinct gram counts one file.
+  void _addToIndex(
+    /// k-grams of the entry being indexed.
+    List<int> grams,
+  ) {
     for (final g in grams.toSet()) {
       _index[g] = (_index[g] ?? 0) + 1;
     }
   }
 
-  void _removeFromIndex(List<int>? grams) {
+  /// Removes [grams] from the index, dropping counts that reach zero.
+  void _removeFromIndex(
+    /// k-grams of the removed entry; null skips the removal.
+    List<int>? grams,
+  ) {
     if (grams == null) return;
     for (final g in grams.toSet()) {
       final count = _index[g]! - 1;
@@ -232,7 +275,11 @@ class DuplicateStore {
     }
   }
 
-  File _entryFileFor(String path) {
+  /// The entry file for [path] under `.pqt-cache/entries/`.
+  File _entryFileFor(
+    /// File path whose entry file is wanted.
+    String path,
+  ) {
     return File(p.join(_entriesDir.path, '${_pathHash(path)}.json'));
   }
 
@@ -241,7 +288,10 @@ class DuplicateStore {
   /// JSON. A 64-bit collision would overwrite one entry with another —
   /// astronomically unlikely and self-healing (both files re-record when
   /// next analyzed).
-  static String _pathHash(String path) {
+  static String _pathHash(
+    /// File path to canonicalize and hash.
+    String path,
+  ) {
     // canonicalize: absolute + normalized separators, no filesystem
     // access. Case-only renames leave an orphan entry that the
     // load-time existence check drops.
@@ -251,7 +301,12 @@ class DuplicateStore {
   // A locked/read-only cache target degrades to in-memory-only (the old
   // entry survives; the next load converges via rescan).
   // ignore: pqt_dart/pqt_swallowed_errors
-  void _writeEntry(_Entry entry) {
+  /// Atomically persists [entry]; on failure degrades to in-memory-only
+  /// (see above).
+  void _writeEntry(
+    /// Entry to persist to disk.
+    _Entry entry,
+  ) {
     final file = _entryFileFor(entry.path);
     final tmp = File('${file.path}.tmp');
     try {
@@ -272,7 +327,11 @@ class DuplicateStore {
     }
   }
 
-  static int? _mtimeMs(String path) {
+  /// Last modified time of [path] in epoch ms; null if stat failed.
+  static int? _mtimeMs(
+    /// File path to stat.
+    String path,
+  ) {
     try {
       return File(path).lastModifiedSync().millisecondsSinceEpoch;
     } on FileSystemException {
@@ -280,7 +339,11 @@ class DuplicateStore {
     }
   }
 
-  static int? _size(String path) {
+  /// Byte length of [path]; null if stat failed.
+  static int? _size(
+    /// File path to stat.
+    String path,
+  ) {
     try {
       return File(path).lengthSync();
     } on FileSystemException {
@@ -288,7 +351,11 @@ class DuplicateStore {
     }
   }
 
-  static String? _readQuietly(String path) {
+  /// Reads [path] as lenient UTF-8 text; null on filesystem errors.
+  static String? _readQuietly(
+    /// File path to read.
+    String path,
+  ) {
     try {
       // Explicit UTF-8 with lenient decoding: non-UTF8 bytes (PLAN
       // section 7) become replacement characters instead of throwing;
@@ -301,7 +368,11 @@ class DuplicateStore {
 
   // Best-effort delete: the self-heal is opportunistic.
   // ignore: pqt_dart/pqt_swallowed_errors
-  static void _deleteQuietly(File file) {
+  /// Best-effort deletes [file]; failures are ignored.
+  static void _deleteQuietly(
+    /// File to delete.
+    File file,
+  ) {
     try {
       file.deleteSync();
     } on FileSystemException {
@@ -319,25 +390,51 @@ DuplicateStore duplicateStoreFor(String rootPath) =>
 
 /// One file's fingerprint record, as stored in `.pqt-cache/entries/`.
 class _Entry {
+  /// Absolute file path this fingerprint describes.
   final String path;
+
+  /// Minimum token count used when computing [grams].
   final int minTokens;
+
+  /// Hash of the file content; null if the file was unreadable.
   final int? contentHash;
+
+  /// Last modified time in epoch ms; null if unavailable.
   final int? mtimeMs;
+
+  /// Byte length of the file; null if unavailable.
   final int? size;
+
+  /// k-grams of the file's tokens at [minTokens].
   final List<int> grams;
 
+  /// Builds an entry from one file's fingerprint fields.
   _Entry({
+    /// Absolute file path this fingerprint describes.
     required this.path,
+
+    /// Minimum token count used when computing [grams].
     required this.minTokens,
+
+    /// Hash of the file content; null if the file was unreadable.
     required this.contentHash,
+
+    /// Last modified time in epoch ms; null if unavailable.
     required this.mtimeMs,
+
+    /// Byte length of the file; null if unavailable.
     required this.size,
+
+    /// k-grams of the file's tokens at [minTokens].
     required this.grams,
   });
 
   /// Parses an entry file; returns null when the JSON is corrupt or a
   /// field has the wrong shape (self-heal: the caller deletes the file).
-  static _Entry? tryParse(String jsonText) {
+  static _Entry? tryParse(
+    /// Raw JSON text of an entry file.
+    String jsonText,
+  ) {
     try {
       final decoded = jsonDecode(jsonText);
       if (decoded is! Map<String, dynamic>) return null;
@@ -369,6 +466,7 @@ class _Entry {
     }
   }
 
+  /// The entry's fields as a JSON-encodable map.
   Map<String, Object?> toJson() => {
     'path': path,
     'minTokens': minTokens,
@@ -378,7 +476,14 @@ class _Entry {
     'grams': grams,
   };
 
-  _Entry withStat(int? mtimeMs, int? size) => _Entry(
+  /// A copy of this entry with refreshed stat fields.
+  _Entry withStat(
+    /// New last modified time in epoch ms; null if stat failed.
+    int? mtimeMs,
+
+    /// New byte length; null if stat failed.
+    int? size,
+  ) => _Entry(
     path: path,
     minTokens: minTokens,
     contentHash: contentHash,

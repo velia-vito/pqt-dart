@@ -46,6 +46,8 @@ class CouplingRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// Project configuration override; `null` reads `pqt_dart.yaml`
+  /// at analysis time.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -53,11 +55,14 @@ class CouplingRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  CouplingRule([this._config])
-    : super(
-        name: 'pqt_coupling',
-        description: 'Distinct coupled class-like elements per declaration.',
-      );
+  CouplingRule([
+    /// Pre-resolved project configuration; `null` falls back to
+    /// `pqt_dart.yaml` at analysis time.
+    this._config,
+  ]) : super(
+         name: 'pqt_coupling',
+         description: 'Distinct coupled class-like elements per declaration.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -80,25 +85,58 @@ class CouplingRule extends AnalysisRule {
   }
 }
 
+/// Visitor that measures the coupling of each registered class-like
+/// declaration and reports those exceeding [limit].
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule that reports violations.
   final CouplingRule rule;
+
+  /// Maximum distinct coupled elements allowed per declaration.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Binds the reporting [rule] and the distinct-element [limit].
+  _Visitor(
+    /// The rule that reports violations.
+    this.rule,
 
+    /// Maximum distinct coupled elements allowed per declaration.
+    this.limit,
+  );
+
+  /// Measures [node] as a class declaration.
   @override
-  void visitClassDeclaration(ClassDeclaration node) => _measure(node);
+  void visitClassDeclaration(
+    /// The class declaration node being measured.
+    ClassDeclaration node,
+  ) => _measure(node);
 
+  /// Measures [node] as an enum declaration.
   @override
-  void visitEnumDeclaration(EnumDeclaration node) => _measure(node);
+  void visitEnumDeclaration(
+    /// The enum declaration node being measured.
+    EnumDeclaration node,
+  ) => _measure(node);
 
+  /// Measures [node] as a mixin declaration.
   @override
-  void visitMixinDeclaration(MixinDeclaration node) => _measure(node);
+  void visitMixinDeclaration(
+    /// The mixin declaration node being measured.
+    MixinDeclaration node,
+  ) => _measure(node);
 
+  /// Measures [node] as an extension declaration.
   @override
-  void visitExtensionDeclaration(ExtensionDeclaration node) => _measure(node);
+  void visitExtensionDeclaration(
+    /// The extension declaration node being measured.
+    ExtensionDeclaration node,
+  ) => _measure(node);
 
-  void _measure(AnnotatedNode node) {
+  /// Counts distinct coupled elements in [node] and reports when the
+  /// count exceeds [limit].
+  void _measure(
+    /// The class declaration whose coupling is counted.
+    AnnotatedNode node,
+  ) {
     final ownElement = _ownElement(node);
     final references = <Element>{};
     _collect(node, node, ownElement, references);
@@ -112,10 +150,19 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
   }
 
+  /// Walks [node]'s subtree from [start], adding distinct class-like
+  /// references (excluding [ownElement]) to [references].
   void _collect(
+    /// Current subtree node being visited.
     AstNode node,
+
+    /// Root node the walk started from.
     AstNode start,
+
+    /// The declaration's own element, excluded from the count.
     Element? ownElement,
+
+    /// Accumulator of distinct coupled class-like elements.
     Set<Element> references,
   ) {
     if (node is NamedType) {
@@ -131,25 +178,48 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
   }
 
-  static void _add(Element? element, Element? ownElement, Set<Element> refs) {
+  /// Adds [element] to [refs] when it is class-like and not
+  /// [ownElement].
+  static void _add(
+    /// Candidate element, possibly unresolved.
+    Element? element,
+
+    /// The declaration's own element, never counted.
+    Element? ownElement,
+
+    /// Accumulator of distinct coupled class-like elements.
+    Set<Element> refs,
+  ) {
     if (element == null || element == ownElement) return;
     if (_isClassLike(element)) refs.add(element);
   }
 
-  static bool _isClassLike(Element element) =>
+  /// Whether [element] is a class, enum, mixin or extension type.
+  static bool _isClassLike(
+    /// Candidate element to classify.
+    Element element,
+  ) =>
       element is ClassElement ||
       element is EnumElement ||
       element is MixinElement ||
       element is ExtensionElement ||
       element is ExtensionTypeElement;
 
-  static bool _isClassLikeDeclaration(AstNode node) =>
+  /// Whether [node] is a class-like declaration.
+  static bool _isClassLikeDeclaration(
+    /// Node to test for class-like declaration status.
+    AstNode node,
+  ) =>
       node is ClassDeclaration ||
       node is EnumDeclaration ||
       node is MixinDeclaration ||
       node is ExtensionDeclaration;
 
-  static Element? _ownElement(AnnotatedNode node) {
+  /// The element declared by [node], or `null`.
+  static Element? _ownElement(
+    /// Declaration whose own element is resolved.
+    AnnotatedNode node,
+  ) {
     return switch (node) {
       ClassDeclaration(:final declaredFragment) => declaredFragment?.element,
       EnumDeclaration(:final declaredFragment) => declaredFragment?.element,
@@ -160,7 +230,11 @@ class _Visitor extends SimpleAstVisitor<void> {
     };
   }
 
-  static Token? _nameToken(AnnotatedNode node) {
+  /// The name token of [node] used for reporting, or `null`.
+  static Token? _nameToken(
+    /// Declaration whose name token is resolved for reporting.
+    AnnotatedNode node,
+  ) {
     return switch (node) {
       ClassDeclaration(:final namePart) => namePart.typeName,
       EnumDeclaration(:final namePart) => namePart.typeName,

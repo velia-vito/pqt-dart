@@ -60,6 +60,7 @@ class DocCommentRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// The active gate configuration; resolved lazily when omitted.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -67,11 +68,15 @@ class DocCommentRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  DocCommentRule([this._config])
-    : super(
-        name: 'pqt_doc_comment',
-        description: 'Doc comment adjacency and presence.',
-      );
+  ///
+  /// [config] overrides the project configuration when provided.
+  DocCommentRule([
+    /// The gate configuration to use instead of the project's.
+    this._config,
+  ]) : super(
+         name: 'pqt_doc_comment',
+         description: 'Doc comment adjacency and presence.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -106,19 +111,40 @@ class DocCommentRule extends AnalysisRule {
   }
 }
 
+/// Visits every declaration kind the doc-comment gate covers.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule instance whose diagnostics are reported.
   final DocCommentRule rule;
+
+  /// Whether private declarations also require doc comments.
   final bool checkPrivateDocs;
+
+  /// The analysis context used to locate source positions.
   final RuleContext context;
 
-  _Visitor(this.rule, this.checkPrivateDocs, this.context);
+  /// Creates the visitor for one rule run.
+  _Visitor(
+    /// The rule whose diagnostics are reported.
+    this.rule,
+
+    /// Whether private declarations also require doc comments.
+    this.checkPrivateDocs,
+
+    /// The analysis context used to locate source positions.
+    this.context,
+  );
 
   // -------------------------------------------------------------------
   // Dispatch: one entry point per declaration kind.
   // -------------------------------------------------------------------
 
+  /// Checks a function declaration; declarations inside a function body
+  /// are routed to the local-function check.
   @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
+  void visitFunctionDeclaration(
+    /// The visited function declaration node.
+    FunctionDeclaration node,
+  ) {
     if (node.parent is FunctionDeclarationStatement) {
       _checkLocalFunction(node);
       return;
@@ -126,65 +152,129 @@ class _Visitor extends SimpleAstVisitor<void> {
     _check(node);
   }
 
+  /// Applies the doc-comment gate to a method declaration.
   @override
-  void visitMethodDeclaration(MethodDeclaration node) => _check(node);
+  void visitMethodDeclaration(
+    /// The visited method declaration node.
+    MethodDeclaration node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to a constructor declaration.
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) => _check(node);
+  void visitConstructorDeclaration(
+    /// The visited constructor declaration node.
+    ConstructorDeclaration node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to a class declaration.
   @override
-  void visitClassDeclaration(ClassDeclaration node) => _check(node);
+  void visitClassDeclaration(
+    /// The visited class declaration node.
+    ClassDeclaration node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to an enum declaration.
   @override
-  void visitEnumDeclaration(EnumDeclaration node) => _check(node);
+  void visitEnumDeclaration(
+    /// The visited enum declaration node.
+    EnumDeclaration node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to a mixin declaration.
   @override
-  void visitMixinDeclaration(MixinDeclaration node) => _check(node);
+  void visitMixinDeclaration(
+    /// The visited mixin declaration node.
+    MixinDeclaration node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to an extension declaration.
   @override
-  void visitExtensionDeclaration(ExtensionDeclaration node) => _check(node);
+  void visitExtensionDeclaration(
+    /// The visited extension declaration node.
+    ExtensionDeclaration node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to an extension type declaration.
   @override
-  void visitExtensionTypeDeclaration(ExtensionTypeDeclaration node) =>
-      _check(node);
+  void visitExtensionTypeDeclaration(
+    /// The visited extension type declaration node.
+    ExtensionTypeDeclaration node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to a class type alias.
   @override
-  void visitClassTypeAlias(ClassTypeAlias node) => _check(node);
+  void visitClassTypeAlias(
+    /// The visited class type alias node.
+    ClassTypeAlias node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to a generic type alias.
   @override
-  void visitGenericTypeAlias(GenericTypeAlias node) => _check(node);
+  void visitGenericTypeAlias(
+    /// The visited generic type alias node.
+    GenericTypeAlias node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to a function type alias.
   @override
-  void visitFunctionTypeAlias(FunctionTypeAlias node) => _check(node);
+  void visitFunctionTypeAlias(
+    /// The visited function type alias node.
+    FunctionTypeAlias node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to an enum constant declaration.
   @override
-  void visitEnumConstantDeclaration(EnumConstantDeclaration node) =>
-      _check(node);
+  void visitEnumConstantDeclaration(
+    /// The visited enum constant declaration node.
+    EnumConstantDeclaration node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to a top-level variable declaration.
   @override
-  void visitTopLevelVariableDeclaration(TopLevelVariableDeclaration node) =>
-      _check(node);
+  void visitTopLevelVariableDeclaration(
+    /// The visited top-level variable declaration node.
+    TopLevelVariableDeclaration node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to a field declaration.
   @override
-  void visitFieldDeclaration(FieldDeclaration node) => _check(node);
+  void visitFieldDeclaration(
+    /// The visited field declaration node.
+    FieldDeclaration node,
+  ) => _check(node);
 
+  /// Applies the doc-comment gate to a regular formal parameter.
   @override
-  void visitRegularFormalParameter(RegularFormalParameter node) =>
-      _checkParameter(node);
+  void visitRegularFormalParameter(
+    /// The visited regular formal parameter node.
+    RegularFormalParameter node,
+  ) => _checkParameter(node);
 
+  /// Applies the doc-comment gate to a field formal parameter.
   @override
-  void visitFieldFormalParameter(FieldFormalParameter node) =>
-      _checkParameter(node);
+  void visitFieldFormalParameter(
+    /// The visited field formal parameter node.
+    FieldFormalParameter node,
+  ) => _checkParameter(node);
 
+  /// Applies the doc-comment gate to a super formal parameter.
   @override
-  void visitSuperFormalParameter(SuperFormalParameter node) =>
-      _checkParameter(node);
+  void visitSuperFormalParameter(
+    /// The visited super formal parameter node.
+    SuperFormalParameter node,
+  ) => _checkParameter(node);
 
   // -------------------------------------------------------------------
   // The two checks.
   // -------------------------------------------------------------------
 
-  void _check(AnnotatedNode node) {
+  /// Applies the doc-comment gate to [node]: a present doc comment must
+  /// be adjacent, and a missing one is reported for private declarations
+  /// when check_private is enabled.
+  void _check(
+    /// The declaration node to check.
+    AnnotatedNode node,
+  ) {
     final doc = node.documentationComment;
     if (doc != null) {
       // Adjacency applies regardless of check_private.
@@ -209,7 +299,10 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// from the first code token's `precedingComments` chain. A doc-style
   /// head means "documented" (adjacency still checked); anything else
   /// (plain comment or no comment) means "undocumented".
-  void _checkLocalFunction(FunctionDeclaration node) {
+  void _checkLocalFunction(
+    /// The local function declaration to check.
+    FunctionDeclaration node,
+  ) {
     final code = node.firstTokenAfterCommentAndMetadata;
     final head = code.precedingComments;
     if (head != null && _isDocStyle(head)) {
@@ -226,7 +319,14 @@ class _Visitor extends SimpleAstVisitor<void> {
     _report(node, 'a private declaration has no doc comment');
   }
 
-  void _checkParameter(AnnotatedNode node) {
+  /// Applies the doc-comment gate to a formal parameter [node]:
+  /// adjacency is checked for a present doc comment, and missing ones
+  /// are reported for private parameters and parameters of private or
+  /// local functions.
+  void _checkParameter(
+    /// The formal parameter node to check.
+    AnnotatedNode node,
+  ) {
     final doc = node.documentationComment;
     if (doc != null) {
       if (!_isAdjacentGap(doc.tokens.last.end, _targetOffset(node))) {
@@ -255,14 +355,21 @@ class _Visitor extends SimpleAstVisitor<void> {
 
   /// The offset the doc comment must be adjacent to: the first metadata
   /// token when present, else the first code token.
-  static int _targetOffset(AnnotatedNode node) {
+  static int _targetOffset(
+    /// The declaration whose doc-comment target offset is computed.
+    AnnotatedNode node,
+  ) {
     final metadata = node.metadata;
     return metadata.isNotEmpty
         ? metadata.first.offset
         : node.firstTokenAfterCommentAndMetadata.offset;
   }
 
-  static bool _isDocStyle(Token token) {
+  /// Whether [token] is doc-comment style (`///` or `/**...*/`).
+  static bool _isDocStyle(
+    /// The token to classify.
+    Token token,
+  ) {
     final lexeme = token.lexeme;
     return lexeme.startsWith('///') || lexeme.startsWith('/**');
   }
@@ -274,7 +381,13 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// cannot occur there), so scanning the gap text for comment markers
   /// is exact. A blank line shows up as two newlines. Fails open when
   /// the unit content is unavailable.
-  bool _isAdjacentGap(int docEnd, int targetOffset) {
+  bool _isAdjacentGap(
+    /// Offset just past the doc comment's last token.
+    int docEnd,
+
+    /// Offset of the declaration the doc must be adjacent to.
+    int targetOffset,
+  ) {
     final content = context.currentUnit?.content;
     if (content == null) return true;
     if (docEnd > targetOffset) return true;
@@ -294,7 +407,13 @@ class _Visitor extends SimpleAstVisitor<void> {
   // Privacy and reporting helpers.
   // -------------------------------------------------------------------
 
-  bool _isPrivate(AnnotatedNode node) {
+  /// Whether [node] is private API: leading-underscore name, member of
+  /// a private class-like type, or an unnamed constructor inside a
+  /// private class.
+  bool _isPrivate(
+    /// The declaration to test.
+    AnnotatedNode node,
+  ) {
     // An unnamed constructor is private exactly when its class is.
     if (node is ConstructorDeclaration && node.name == null) {
       final owner = _declaringType(node.parent);
@@ -321,16 +440,26 @@ class _Visitor extends SimpleAstVisitor<void> {
 
   /// The class-like declaration that owns [parent] (looking through a
   /// [ClassBody], which is the direct parent of class members).
-  static AstNode? _declaringType(AstNode? parent) {
+  static AstNode? _declaringType(
+    /// The node whose declaring class-like type is wanted.
+    AstNode? parent,
+  ) {
     if (parent is ClassBody) return parent.parent;
     return parent;
   }
 
-  static bool _isLocalFunction(FunctionDeclaration node) =>
-      node.parent is FunctionDeclarationStatement;
+  /// Whether [node] is declared inside a function body (its parent is a
+  /// FunctionDeclarationStatement).
+  static bool _isLocalFunction(
+    /// The function declaration to test.
+    FunctionDeclaration node,
+  ) => node.parent is FunctionDeclarationStatement;
 
   /// The nearest enclosing named function/method/constructor declaration.
-  static AnnotatedNode? _enclosingNamedDeclaration(AnnotatedNode node) {
+  static AnnotatedNode? _enclosingNamedDeclaration(
+    /// The parameter node whose enclosing named declaration is wanted.
+    AnnotatedNode node,
+  ) {
     AstNode? current = node;
     while (true) {
       final parent = current?.parent;
@@ -349,7 +478,10 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// The name token that identifies [node] for privacy checks, or `null`
   /// when the kind has no single name (fields and variable lists use
   /// their first variable; extension types have no stable name API).
-  static Token? _nameToken(AstNode? node) {
+  static Token? _nameToken(
+    /// The node whose identifying name token is wanted.
+    AstNode? node,
+  ) {
     return switch (node) {
       FunctionDeclaration(:final name) => name,
       MethodDeclaration(:final name) => name,
@@ -374,7 +506,14 @@ class _Visitor extends SimpleAstVisitor<void> {
     };
   }
 
-  void _report(AnnotatedNode node, String reason) {
+  /// Reports [reason] at the node's name token, or at its annotated position.
+  void _report(
+    /// The declaration being reported.
+    AnnotatedNode node,
+
+    /// Lowercase reason text passed to the lint.
+    String reason,
+  ) {
     // Unnamed and named constructors both mark their name position with
     // `errorRange` (the class name, and the full `C.name` respectively).
     if (node is ConstructorDeclaration) {

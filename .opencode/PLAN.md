@@ -1,4 +1,4 @@
-# pqt_dart — Master Plan (v2.1, amended 2026-12-14)
+# pqt_dart — Master Plan (v2.2, amended 2026-12-15)
 
 Source of truth for scope. Read together with `.opencode/PROGRESS.md` (status),
 `.opencode/NOTES.md` (verified facts), `.opencode/CONVENTIONS.md` (binding
@@ -234,8 +234,101 @@ Red-team rounds R0–R4 interleave per §3.
 - Metric defaults for new gates (MI 40, RFC 50, debt markers 10) are judgment
   calls without empirical Dart data — flag in README, tune via dogfood/red-team.
 
+## 9. Completion plan & acceptance (v2.2, 2026-12-15)
+
+Phases 1–5 DONE (29 commits, latest `5416bf2`). Plugin-death crisis closed:
+root cause environmental (machine offline; plugin-entry prep needs network at
+creation), half-built entries purged, re-prepped online — liveness oracle
+re-proven (example/dirty = exactly 10 firings, exit 2; suite 332/332).
+Remaining work is fixed in this order; evidence lands in PROGRESS.md and the
+audit ledger `.opencode/AUDIT.md`.
+
+### 9.1 Acceptance directives (user, 2026-12-15)
+
+1. **Default-pass dogfood.** The repo's own gates must pass with ZERO
+   firings on DEFAULT LIMITS: single-target analyze runs
+   (`dart analyze --fatal-infos lib` + `... test` — multi-target
+   invocations drop diagnostics on BOTH channels, see NOTES.md; no trust
+   flags: stable auto-trusts). The committed raised limits
+   (cognitive 30, cyclomatic 25, halstead 3000, MI 30, statement 50,
+   coupling 30, cohesion 30, argument_count 7, duplication 128/35,
+   `check_private: false`) are REJECTED as cheating — `pqt_dart.yaml`
+   gets deleted and product code refactored (TDD batches, fix-forward
+   commits) until default limits yield zero firings. SCOPE SETTING
+   (user decision 2026-12-15): `paths: [lib]` is not a limit — it moves
+   to a `pqt_dart:` section in `analysis_options.yaml` (the analyzer
+   ignores unknown top-level sections; the plugin reads the section —
+   commit df89f16), keeping test/ exempt (fixture-noise rationale in
+   the old yaml comments stands). Campaign = lib-only firings. Scope
+   note: example/dirty keeps firing exactly 10 and example/clean keeps
+   exiting 0 — those are integration oracles, untouched by this
+   directive.
+2. **Test validity.** Every test must actually test: a real
+   assertion/verification call present AND capable of going red under
+   targeted mutation of the covered behavior. Tests that pass only by
+   fiddling limits (config tuned to dodge the behavior under test) are
+   broken tests → fix or replace. Dead tests are removed ONLY with
+   recorded evidence: (a) body contains no assertion/verification call,
+   or (b) the test stays green under mutation of the behavior it covers.
+   No arbitrary removal.
+3. **Spec double-verification.** Every metric formula and increment model
+   re-checked against §2/§4 definitions; real divergences get
+   fix-forward TDD commits (red watched first).
+4. **Spec-conformance differential (red-team extension, user
+   2026-12-15).** Spec-vs-impl mismatch IS a bug. Red team gains two
+   attack classes: (a) **differential metric probes** — paired fixtures
+   differing by exactly one construct must move the REPORTED metric by
+   exactly the spec delta (adding one `if` → cyclomatic +1 exactly;
+   plain `else`/`default`/`finally` → +0; each `&&`/`||`/`??` → +1;
+   labeled break/continue → +1 per §4 DECISION; if-element → +1 per
+   §4; …); (b) **test-truth audit** — tests that pass for the wrong
+   reason (golden on the wrong node, boundary that never crosses,
+   config that dodges the behavior under test, assertions that would
+   pass if the rule were deleted) are bugs. Running sessions re-tasked;
+   folded into every future surface.
+
+### 9.2 Remaining sequence
+
+- **A. Audit** — every lib function + every test vs spec; dead
+  declarations / vacuous tests inventoried (ledger in `.opencode/AUDIT.md`).
+- **B. Fix-forward** — audit findings + spec divergences, strict TDD
+  (red state watched, then green), one commit per coherent finding.
+- **C. Dead-test removal** — evidence recorded in the ledger first,
+  then removal, then gate green.
+- **D. Defaults campaign** — neutralize tuning yaml → measure firings →
+  refactor in TDD batches → re-measure; iterate until zero.
+- **E. Red-team rounds** — surface 8 (running), surface 9, batch-1
+  backlog; adjudicate + fix-forward; iterate until a round finds zero
+  NEW break-finds.
+- **F. Phase 6 finalization** — CHANGELOG.md (once), PROGRESS.md
+  phase-end rows, evidence bundle (git log, verify output, dirty/clean
+  runs, default-pass dogfood run, `dart pub deps`, red-team final report).
+
+Worker pipeline (user, 2026-12-15): two fix workers run in isolated git
+worktrees under Temp\opencode and deliver patch proposals ONLY
+(`.opencode/workers/<name>/`: PROPOSAL.md + incremental notes + final
+patch + gate evidence). The main agent stays the SOLE writer and
+commiter of the product tree: applies proposals fix-forward, re-runs
+the gate, commits.
+
+Commit rules unchanged (CONVENTIONS.md): Conventional Commits,
+fix-forward only (no amend/rebase/squash), never commit red, gate =
+format → analyze (single-target plain runs for `lib` and `test`) →
+test;
+commits from #12 onward with `git commit --no-gpg-sign` (user directive,
+2026-12-15; global `commit.gpgsign` untouched).
+
 ## Amendment history
 
+- **v2.2 (2026-12-15)**: Completion directives folded in (§9):
+  default-pass dogfood acceptance (raised-limit tuning yaml rejected;
+  refactor until zero firings on pure defaults), test-validity audit +
+  evidence-only dead-test removal, spec double-verification of every
+  measurement, red-team differential spec-conformance extension
+  (directive 4: exact-delta probes + test-truth audit; spec-vs-impl
+  mismatch = bug), two-worktree fix-worker pipeline, fixed remaining
+  sequence A–F. Plugin-death root cause closed (environmental; entries
+  purged + re-prepped online, liveness re-proven).
 - **v2.1 (2026-12-14)**: Phase 1 spike PROVEN (severity/exit-code/suppression/
   root-discovery facts); Amendment B research verdicts folded in (§4: MI, LCOM4,
   RFC, flag args, debt markers, await-in-loop, swallowed errors with verified

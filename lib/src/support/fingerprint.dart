@@ -17,8 +17,10 @@ class SourceToken {
   SourceToken(this.lexeme, this.offset, this.length);
 }
 
-/// FNV-1a 64-bit offset basis and prime (standard constants).
+/// FNV-1a 64-bit offset basis (standard constant).
 const _fnvBasis = 0xcbf29ce484222325;
+
+/// FNV-1a 64-bit prime multiplier (standard constant).
 const _fnvPrime = 0x100000001b3;
 
 /// Stable FNV-1a 64-bit hash of [input] over its UTF-16 code units.
