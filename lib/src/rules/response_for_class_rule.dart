@@ -48,6 +48,8 @@ class ResponseForClassRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// The project config this rule was constructed with, if any;
+  /// `null` means consult `pqt_dart.yaml` at analysis time.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -55,13 +57,16 @@ class ResponseForClassRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  ResponseForClassRule([this._config])
-    : super(
-        name: 'pqt_response_for_class',
-        description:
-            'Response set size (own + called methods) per '
-            'declaration.',
-      );
+  ResponseForClassRule([
+    /// The project config override, or `null` to consult
+    /// `pqt_dart.yaml` at analysis time.
+    this._config,
+  ]) : super(
+         name: 'pqt_response_for_class',
+         description:
+             'Response set size (own + called methods) per '
+             'declaration.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -85,25 +90,58 @@ class ResponseForClassRule extends AnalysisRule {
   }
 }
 
+/// Collects one class-like declaration's response set and reports it
+/// when the size exceeds the configured limit.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule that reports the diagnostic.
   final ResponseForClassRule rule;
+
+  /// Maximum response-set size allowed before the gate fires.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Creates the visitor for one class-like declaration.
+  _Visitor(
+    /// The rule used for reporting.
+    this.rule,
 
+    /// Maximum response-set size allowed before the gate fires.
+    this.limit,
+  );
+
+  /// Measures [node]'s response set.
   @override
-  void visitClassDeclaration(ClassDeclaration node) => _measure(node);
+  void visitClassDeclaration(
+    /// The class declaration to measure.
+    ClassDeclaration node,
+  ) => _measure(node);
 
+  /// Measures [node]'s response set.
   @override
-  void visitEnumDeclaration(EnumDeclaration node) => _measure(node);
+  void visitEnumDeclaration(
+    /// The enum declaration to measure.
+    EnumDeclaration node,
+  ) => _measure(node);
 
+  /// Measures [node]'s response set.
   @override
-  void visitMixinDeclaration(MixinDeclaration node) => _measure(node);
+  void visitMixinDeclaration(
+    /// The mixin declaration to measure.
+    MixinDeclaration node,
+  ) => _measure(node);
 
+  /// Measures [node]'s response set.
   @override
-  void visitExtensionDeclaration(ExtensionDeclaration node) => _measure(node);
+  void visitExtensionDeclaration(
+    /// The extension declaration to measure.
+    ExtensionDeclaration node,
+  ) => _measure(node);
 
-  void _measure(AnnotatedNode node) {
+  /// Computes [node]'s response set (own methods plus distinct
+  /// methods called) and reports it when the size exceeds [limit].
+  void _measure(
+    /// The class-like declaration to measure.
+    AnnotatedNode node,
+  ) {
     final element = switch (node) {
       ClassDeclaration(:final declaredFragment) => declaredFragment?.element,
       EnumDeclaration(:final declaredFragment) => declaredFragment?.element,
@@ -126,7 +164,19 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
   }
 
-  void _collectCalls(AstNode node, AstNode start, Set<MethodElement> calls) {
+  /// Adds every distinct method called in [node]'s subtree to [calls],
+  /// not descending into class-like declarations nested below [start].
+  void _collectCalls(
+    /// The current node whose subtree is being examined.
+    AstNode node,
+
+    /// The declaration whose subtree is being walked; recursion stops
+    /// at further class-like declarations below it.
+    AstNode start,
+
+    /// The response set being accumulated.
+    Set<MethodElement> calls,
+  ) {
     if (node is MethodInvocation) {
       final element = node.methodName.element;
       if (element is MethodElement) calls.add(element);
@@ -139,13 +189,21 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
   }
 
-  static bool _isClassLikeDeclaration(AstNode node) =>
+  /// Whether [node] is a class-like declaration boundary.
+  static bool _isClassLikeDeclaration(
+    /// The node to test.
+    AstNode node,
+  ) =>
       node is ClassDeclaration ||
       node is EnumDeclaration ||
       node is MixinDeclaration ||
       node is ExtensionDeclaration;
 
-  static Token? _nameToken(AnnotatedNode node) => switch (node) {
+  /// The name token of [node], or `null` when there is none.
+  static Token? _nameToken(
+    /// The declaration whose name token is needed.
+    AnnotatedNode node,
+  ) => switch (node) {
     ClassDeclaration(:final namePart) => namePart.typeName,
     EnumDeclaration(:final namePart) => namePart.typeName,
     MixinDeclaration(:final name) => name,

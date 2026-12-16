@@ -47,6 +47,7 @@ class CyclomaticComplexityRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// The explicit rule configuration, or null to consult `pqt_dart.yaml`.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -54,11 +55,14 @@ class CyclomaticComplexityRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  CyclomaticComplexityRule([this._config])
-    : super(
-        name: 'pqt_cyclomatic_complexity',
-        description: 'Cyclomatic complexity per function.',
-      );
+  CyclomaticComplexityRule([
+    /// The configuration to use; when omitted, the project's `pqt_dart.yaml`
+    /// is consulted at analysis time.
+    this._config,
+  ]) : super(
+         name: 'pqt_cyclomatic_complexity',
+         description: 'Cyclomatic complexity per function.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -82,24 +86,47 @@ class CyclomaticComplexityRule extends AnalysisRule {
   }
 }
 
+/// Scores every function-like node it visits against the complexity limit.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule that reports the diagnostics.
   final CyclomaticComplexityRule rule;
+
+  /// The maximum allowed cyclomatic complexity.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Binds the reporting [rule] and the [limit] to score against.
+  _Visitor(
+    /// The rule that reports the diagnostics.
+    this.rule,
 
+    /// The maximum allowed cyclomatic complexity.
+    this.limit,
+  );
+
+  /// Scores a [FunctionDeclaration] against the complexity limit.
   @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
+  void visitFunctionDeclaration(
+    /// The declaration to measure.
+    FunctionDeclaration node,
+  ) {
     _measure(node, node.functionExpression.body, nameToken: node.name);
   }
 
+  /// Scores a [MethodDeclaration] against the complexity limit.
   @override
-  void visitMethodDeclaration(MethodDeclaration node) {
+  void visitMethodDeclaration(
+    /// The declaration to measure.
+    MethodDeclaration node,
+  ) {
     _measure(node, node.body, nameToken: node.name);
   }
 
+  /// Scores a [ConstructorDeclaration] against the complexity limit.
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) {
+  void visitConstructorDeclaration(
+    /// The declaration to measure.
+    ConstructorDeclaration node,
+  ) {
     // An unnamed constructor's `name` is null (its name is the class name);
     // `errorRange` spans the constructor's name portion -- the class name
     // when unnamed, the full `Class.name` when named -- so the diagnostic
@@ -107,16 +134,33 @@ class _Visitor extends SimpleAstVisitor<void> {
     _measure(node, node.body, sourceRange: node.errorRange);
   }
 
+  /// Scores a standalone [FunctionExpression] against the complexity limit.
   @override
-  void visitFunctionExpression(FunctionExpression node) {
+  void visitFunctionExpression(
+    /// The expression to measure.
+    FunctionExpression node,
+  ) {
     if (!isStandaloneFunctionExpression(node)) return;
     _measure(node, node.body);
   }
 
+  /// Measures the body of [node] and reports when its score exceeds [limit].
+  ///
+  /// The diagnostic is placed at [sourceRange] when given, otherwise at
+  /// [nameToken] when a real name token is available, otherwise at [node]
+  /// itself. A null [body] skips measuring.
   void _measure(
+    /// The declaration whose body is being measured.
     AstNode node,
+
+    /// The function body to score; null skips measuring.
     AstNode? body, {
+
+    /// The token the function's name is reported at, when available.
     Token? nameToken,
+
+    /// An explicit source range to report at, taking precedence over
+    /// [nameToken].
     SourceRange? sourceRange,
   }) {
     if (body == null) return;

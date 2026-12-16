@@ -40,6 +40,8 @@ class CallNestingRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// Project configuration override; `null` reads `pqt_dart.yaml`
+  /// at analysis time.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -47,11 +49,14 @@ class CallNestingRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  CallNestingRule([this._config])
-    : super(
-        name: 'pqt_call_nesting',
-        description: 'Call-argument nesting depth.',
-      );
+  CallNestingRule([
+    /// Pre-resolved project configuration; `null` falls back to
+    /// `pqt_dart.yaml` at analysis time.
+    this._config,
+  ]) : super(
+         name: 'pqt_call_nesting',
+         description: 'Call-argument nesting depth.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -74,24 +79,48 @@ class CallNestingRule extends AnalysisRule {
   }
 }
 
+/// Visitor that measures the call-argument nesting of each registered
+/// function-like declaration and reports those exceeding [limit].
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule that reports violations.
   final CallNestingRule rule;
+
+  /// Maximum allowed call-argument nesting depth.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Binds the reporting [rule] and the depth [limit].
+  _Visitor(
+    /// The rule that reports violations.
+    this.rule,
 
+    /// Maximum allowed call-argument nesting depth.
+    this.limit,
+  );
+
+  /// Measures [node] as a top-level function declaration.
   @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
+  void visitFunctionDeclaration(
+    /// The function declaration node being measured.
+    FunctionDeclaration node,
+  ) {
     _measure(node, node.functionExpression.body, nameToken: node.name);
   }
 
+  /// Measures [node] as a method declaration.
   @override
-  void visitMethodDeclaration(MethodDeclaration node) {
+  void visitMethodDeclaration(
+    /// The method declaration node being measured.
+    MethodDeclaration node,
+  ) {
     _measure(node, node.body, nameToken: node.name);
   }
 
+  /// Measures [node] as a constructor declaration.
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) {
+  void visitConstructorDeclaration(
+    /// The constructor declaration node being measured.
+    ConstructorDeclaration node,
+  ) {
     // An unnamed constructor's `name` is null (its name is the class name);
     // `errorRange` spans the constructor's name portion -- the class name
     // when unnamed, the full `Class.name` when named -- so the diagnostic
@@ -99,16 +128,30 @@ class _Visitor extends SimpleAstVisitor<void> {
     _measure(node, node.body, sourceRange: node.errorRange);
   }
 
+  /// Measures [node] as a standalone function expression.
   @override
-  void visitFunctionExpression(FunctionExpression node) {
+  void visitFunctionExpression(
+    /// The function expression node being measured.
+    FunctionExpression node,
+  ) {
     if (!isStandaloneFunctionExpression(node)) return;
     _measure(node, node.body);
   }
 
+  /// Measures [node]'s call-argument nesting and reports when the depth
+  /// exceeds [limit].
   void _measure(
+    /// The declaration node the diagnostic anchors to when [nameToken]
+    /// is unusable.
     AstNode node,
+
+    /// The function body to measure; nothing is reported when null.
     AstNode? body, {
+
+    /// Name token the diagnostic anchors to when it is not synthetic.
     Token? nameToken,
+
+    /// Explicit diagnostic range, preferred over [nameToken] and [node].
     SourceRange? sourceRange,
   }) {
     if (body == null) return;
@@ -134,14 +177,26 @@ class _Visitor extends SimpleAstVisitor<void> {
 /// (receivers above all) stays at the current level — so fluent chains
 /// never add depth.
 class _Depths {
+  /// Deepest call-argument nesting seen so far.
   int _maxDepth = 0;
 
-  int run(AstNode body) {
+  /// Measures [body] and returns the maximum call-argument nesting depth.
+  int run(
+    /// The function body to measure.
+    AstNode body,
+  ) {
     _visit(body, 0);
     return _maxDepth;
   }
 
-  void _visit(AstNode node, int argDepth) {
+  /// Visits [node] at [argDepth], recording deeper call nesting.
+  void _visit(
+    /// The node being visited.
+    AstNode node,
+
+    /// Nesting level of the argument lists enclosing this node.
+    int argDepth,
+  ) {
     // Nested named functions are excluded entirely: the declaration
     // wrapper (a FunctionDeclarationStatement) is invisible to the
     // enclosing measurement and the nested body is measured on its own.
@@ -175,7 +230,11 @@ class _Depths {
     }
   }
 
-  static bool _isCallLike(AstNode node) =>
+  /// Whether [node] is a node type whose argument lists add nesting depth.
+  static bool _isCallLike(
+    /// The node to classify.
+    AstNode node,
+  ) =>
       node is MethodInvocation ||
       node is FunctionExpressionInvocation ||
       node is InstanceCreationExpression;

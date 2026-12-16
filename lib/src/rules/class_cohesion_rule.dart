@@ -59,6 +59,8 @@ class ClassCohesionRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// The project config providing the `class_cohesion` gate overrides;
+  /// `null` falls back to the project's `pqt_dart.yaml` at analysis time.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -66,11 +68,14 @@ class ClassCohesionRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  ClassCohesionRule([this._config])
-    : super(
-        name: 'pqt_class_cohesion',
-        description: 'LCOM4 connected components of methods per declaration.',
-      );
+  ClassCohesionRule([
+    /// The project config providing the `class_cohesion` gate overrides;
+    /// `null` falls back to the project's `pqt_dart.yaml` at analysis time.
+    this._config,
+  ]) : super(
+         name: 'pqt_class_cohesion',
+         description: 'LCOM4 connected components of methods per declaration.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -93,25 +98,62 @@ class ClassCohesionRule extends AnalysisRule {
   }
 }
 
+/// Applies the class-cohesion gate to each visited class-like declaration.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule instance that reports the violation.
   final ClassCohesionRule rule;
+
+  /// Maximum number of field-sharing method groups tolerated.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Binds the reporting [rule] and the [limit] to check against.
+  _Visitor(
+    /// The rule instance that reports the violation.
+    this.rule,
 
+    /// Maximum number of field-sharing method groups tolerated.
+    this.limit,
+  );
+
+  /// Measures a class declaration's field-sharing cohesion against the
+  /// gate.
   @override
-  void visitClassDeclaration(ClassDeclaration node) => _measure(node);
+  void visitClassDeclaration(
+    /// The class declaration being visited.
+    ClassDeclaration node,
+  ) => _measure(node);
 
+  /// Measures an enum declaration's field-sharing cohesion against the
+  /// gate.
   @override
-  void visitEnumDeclaration(EnumDeclaration node) => _measure(node);
+  void visitEnumDeclaration(
+    /// The enum declaration being visited.
+    EnumDeclaration node,
+  ) => _measure(node);
 
+  /// Measures a mixin declaration's field-sharing cohesion against the
+  /// gate.
   @override
-  void visitMixinDeclaration(MixinDeclaration node) => _measure(node);
+  void visitMixinDeclaration(
+    /// The mixin declaration being visited.
+    MixinDeclaration node,
+  ) => _measure(node);
 
+  /// Measures an extension declaration's field-sharing cohesion against
+  /// the gate.
   @override
-  void visitExtensionDeclaration(ExtensionDeclaration node) => _measure(node);
+  void visitExtensionDeclaration(
+    /// The extension declaration being visited.
+    ExtensionDeclaration node,
+  ) => _measure(node);
 
-  void _measure(AnnotatedNode node) {
+  /// Groups the declaration's methods by shared own-instance-field access
+  /// and reports a violation when the resulting field-sharing groups
+  /// exceed the gate.
+  void _measure(
+    /// The class-like declaration being measured.
+    AnnotatedNode node,
+  ) {
     final own = _ownElement(node);
     if (own == null) return;
     final methods = _methodsOf(node);
@@ -129,7 +171,12 @@ class _Visitor extends SimpleAstVisitor<void> {
         byField.putIfAbsent(name, () => <int>[]).add(i);
       }
     }
-    final parent = List<int>.generate(methods.length, (i) => i);
+    final parent = List<int>.generate(
+      methods.length,
+
+      /// The method index being seeded into the union-find array.
+      (int i) => i,
+    );
     for (final indices in byField.values) {
       for (var k = 1; k < indices.length; k++) {
         _union(parent, indices[0], indices[k]);
@@ -152,12 +199,24 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// in [method]'s subtree (method bodies, nested functions, parameter
   /// default values).
   static Set<String> _accessedFields(
+    /// The method whose subtree is scanned for field accesses.
     MethodDeclaration method,
+
+    /// The declaration element whose instance fields are being measured.
     InstanceElement own,
+
+    /// Names of the declaration's own instance fields eligible for
+    /// counting.
     Set<String> ownFields,
   ) {
     final accessed = <String>{};
-    void walk(AstNode node) {
+
+    /// Recursively collects own-field accesses in [node]'s subtree,
+    /// skipping shadowed names and nested class-like declarations.
+    void walk(
+      /// The AST node whose subtree is being walked.
+      AstNode node,
+    ) {
       if (node is SimpleIdentifier) {
         final element = node.element;
         // Shadowed by a local/parameter or a function name: not a field
@@ -200,7 +259,16 @@ class _Visitor extends SimpleAstVisitor<void> {
     return accessed;
   }
 
-  static int _find(List<int> parent, int i) {
+  /// Returns the root of [i]'s set in the union-find [parent] array,
+  /// compressing the path traversed along the way.
+  static int _find(
+    /// The union-find parent array mapping each method index toward its
+    /// set representative.
+    List<int> parent,
+
+    /// The method index whose set root is being found.
+    int i,
+  ) {
     while (parent[i] != i) {
       parent[i] = parent[parent[i]];
       i = parent[i];
@@ -208,26 +276,46 @@ class _Visitor extends SimpleAstVisitor<void> {
     return i;
   }
 
-  static void _union(List<int> parent, int a, int b) {
+  /// Merges the sets containing [a] and [b] in the union-find [parent] array.
+  static void _union(
+    /// The union-find parent array mapping each method index toward its
+    /// set representative.
+    List<int> parent,
+
+    /// The method index of the first set to merge.
+    int a,
+
+    /// The method index of the second set to merge.
+    int b,
+  ) {
     final ra = _find(parent, a);
     final rb = _find(parent, b);
     if (ra != rb) parent[ra] = rb;
   }
 
-  static List<MethodDeclaration> _methodsOf(AnnotatedNode node) =>
-      switch (node) {
-        ClassDeclaration(:final body) =>
-          body.members.whereType<MethodDeclaration>().toList(),
-        EnumDeclaration(:final body) =>
-          body.members.whereType<MethodDeclaration>().toList(),
-        MixinDeclaration(:final body) =>
-          body.members.whereType<MethodDeclaration>().toList(),
-        ExtensionDeclaration(:final body) =>
-          body.members.whereType<MethodDeclaration>().toList(),
-        _ => const <MethodDeclaration>[],
-      };
+  /// Returns the direct method members of [node], or an empty list
+  /// when the node is not a class-like declaration.
+  static List<MethodDeclaration> _methodsOf(
+    /// The declaration whose methods are collected.
+    AnnotatedNode node,
+  ) => switch (node) {
+    ClassDeclaration(:final body) =>
+      body.members.whereType<MethodDeclaration>().toList(),
+    EnumDeclaration(:final body) =>
+      body.members.whereType<MethodDeclaration>().toList(),
+    MixinDeclaration(:final body) =>
+      body.members.whereType<MethodDeclaration>().toList(),
+    ExtensionDeclaration(:final body) =>
+      body.members.whereType<MethodDeclaration>().toList(),
+    _ => const <MethodDeclaration>[],
+  };
 
-  static InstanceElement? _ownElement(AnnotatedNode node) {
+  /// Returns [node]'s own [InstanceElement], or `null` when the
+  /// declaration resolves to no element or a non-instance one.
+  static InstanceElement? _ownElement(
+    /// The declaration whose element is being resolved.
+    AnnotatedNode node,
+  ) {
     final element = switch (node) {
       ClassDeclaration(:final declaredFragment) => declaredFragment?.element,
       EnumDeclaration(:final declaredFragment) => declaredFragment?.element,
@@ -239,13 +327,22 @@ class _Visitor extends SimpleAstVisitor<void> {
     return element is InstanceElement ? element : null;
   }
 
-  static bool _isClassLikeDeclaration(AstNode node) =>
+  /// Whether [node] is a class, enum, mixin, or extension declaration.
+  static bool _isClassLikeDeclaration(
+    /// The node being tested.
+    AstNode node,
+  ) =>
       node is ClassDeclaration ||
       node is EnumDeclaration ||
       node is MixinDeclaration ||
       node is ExtensionDeclaration;
 
-  static Token? _nameToken(AnnotatedNode node) => switch (node) {
+  /// Returns [node]'s name token, or `null` when the declaration has
+  /// no name (e.g. an anonymous extension).
+  static Token? _nameToken(
+    /// The class-like declaration whose name token is being looked up.
+    AnnotatedNode node,
+  ) => switch (node) {
     ClassDeclaration(:final namePart) => namePart.typeName,
     EnumDeclaration(:final namePart) => namePart.typeName,
     MixinDeclaration(:final name) => name,

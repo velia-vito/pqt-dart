@@ -28,25 +28,55 @@ class PqtDartPlugin extends Plugin {
 
   @override
   void register(PluginRegistry registry) {
-    registry.registerWarningRule(ArgumentCountRule());
-    registry.registerWarningRule(AwaitInLoopRule());
-    registry.registerWarningRule(CallNestingRule());
-    registry.registerWarningRule(ClassCohesionRule());
-    registry.registerWarningRule(CognitiveComplexityRule());
-    registry.registerWarningRule(CouplingRule());
-    registry.registerWarningRule(CyclomaticComplexityRule());
-    registry.registerWarningRule(DebtMarkersRule());
-    registry.registerWarningRule(DocCommentRule());
-    registry.registerWarningRule(DuplicationRule());
-    registry.registerWarningRule(FlagArgumentsRule());
-    registry.registerWarningRule(HalsteadVolumeRule());
-    registry.registerWarningRule(MaintainabilityIndexRule());
-    registry.registerWarningRule(NestingRule());
-    registry.registerWarningRule(ResponseForClassRule());
-    registry.registerWarningRule(SlocRule());
-    registry.registerWarningRule(StatementCountRule());
-    registry.registerWarningRule(SwallowedErrorsRule());
-    // Infrastructure, not a gate: surfaces an unusable pqt_dart.yaml.
-    registry.registerWarningRule(ConfigErrorRule());
+    _registerComplexityGates(registry);
+    _registerStructureGates(registry);
+    _registerHygieneGates(registry);
   }
+}
+
+/// Registers the metric gates that score how hard a declaration is to
+/// follow: argument count, the three complexity metrics, coupling,
+/// Halstead volume, the maintainability index, and statement count.
+void _registerComplexityGates(
+  /// The plugin registry that receives the gate registrations.
+  PluginRegistry registry,
+) {
+  registry.registerWarningRule(ArgumentCountRule());
+  registry.registerWarningRule(CognitiveComplexityRule());
+  registry.registerWarningRule(CouplingRule());
+  registry.registerWarningRule(CyclomaticComplexityRule());
+  registry.registerWarningRule(HalsteadVolumeRule());
+  registry.registerWarningRule(MaintainabilityIndexRule());
+  registry.registerWarningRule(StatementCountRule());
+}
+
+/// Registers the gates that score how a declaration is built: call
+/// nesting depth, class cohesion, token duplication, nesting depth,
+/// response-for-class coverage, and source line count.
+void _registerStructureGates(
+  /// The plugin registry that receives the gate registrations.
+  PluginRegistry registry,
+) {
+  registry.registerWarningRule(CallNestingRule());
+  registry.registerWarningRule(ClassCohesionRule());
+  registry.registerWarningRule(DuplicationRule());
+  registry.registerWarningRule(NestingRule());
+  registry.registerWarningRule(ResponseForClassRule());
+  registry.registerWarningRule(SlocRule());
+}
+
+/// Registers the per-declaration hygiene gates: await placement, debt
+/// markers, doc comments, flag arguments, and swallowed errors — plus
+/// the infrastructure diagnostic that surfaces an unusable config file.
+void _registerHygieneGates(
+  /// The plugin registry that receives the gate registrations.
+  PluginRegistry registry,
+) {
+  registry.registerWarningRule(AwaitInLoopRule());
+  registry.registerWarningRule(DebtMarkersRule());
+  registry.registerWarningRule(DocCommentRule());
+  registry.registerWarningRule(FlagArgumentsRule());
+  registry.registerWarningRule(SwallowedErrorsRule());
+  // Infrastructure, not a gate: surfaces an unusable pqt_dart.yaml.
+  registry.registerWarningRule(ConfigErrorRule());
 }

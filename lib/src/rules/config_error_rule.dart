@@ -32,17 +32,22 @@ class ConfigErrorRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// Optional config store override; `null` falls back to the
+  /// process-wide store when reporting.
   final ConfigStore? _store;
 
   /// Creates the rule.
   ///
   /// The optional positional config store exists for tests; production
   /// uses the process-wide [sharedConfigStore].
-  ConfigErrorRule([this._store])
-    : super(
-        name: 'pqt_config_error',
-        description: 'Unusable pqt_dart.yaml surfaced as a diagnostic.',
-      );
+  ConfigErrorRule([
+    /// The injected config store override, or null to fall back to the
+    /// process-wide store when reporting (tests only).
+    this._store,
+  ]) : super(
+         name: 'pqt_config_error',
+         description: 'Unusable pqt_dart.yaml surfaced as a diagnostic.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -56,15 +61,39 @@ class ConfigErrorRule extends AnalysisRule {
   }
 }
 
+/// Visits one compilation unit and reports the package's config error,
+/// if any, at the first code token.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule instance whose diagnostics are reported.
   final ConfigErrorRule rule;
+
+  /// The analysis context used to consult the config.
   final RuleContext _context;
+
+  /// The injected config store override, or null to fall back to the
+  /// process-wide store when reporting (tests only).
   final ConfigStore? _store;
 
-  _Visitor(this.rule, this._context, this._store);
+  /// Creates the visitor for one file's analysis.
+  _Visitor(
+    /// The rule instance whose diagnostics are reported.
+    this.rule,
 
+    /// The analysis context used to consult the config.
+    this._context,
+
+    /// The injected config store override, or null to fall back to the
+    /// process-wide store when reporting (tests only).
+    this._store,
+  );
+
+  /// Gates this file: reports the package's config error, if any, at the
+  /// first code token (offset 0 for a file without code).
   @override
-  void visitCompilationUnit(CompilationUnit node) {
+  void visitCompilationUnit(
+    /// The file being analyzed.
+    CompilationUnit node,
+  ) {
     final message = pqtConfigResultFor(_context, store: _store).errorMessage;
     if (message == null) return;
     // Report at the first code token; a file without code reports at 0.

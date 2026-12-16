@@ -51,6 +51,8 @@ class AwaitInLoopRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// The project config to read limits from, or null to consult
+  /// `pqt_dart.yaml` at analysis time.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -58,11 +60,13 @@ class AwaitInLoopRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  AwaitInLoopRule([this._config])
-    : super(
-        name: 'pqt_await_in_loop',
-        description: 'Awaits inside loops per function.',
-      );
+  AwaitInLoopRule([
+    /// The config to read the limit from, or null for `pqt_dart.yaml`.
+    this._config,
+  ]) : super(
+         name: 'pqt_await_in_loop',
+         description: 'Awaits inside loops per function.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;

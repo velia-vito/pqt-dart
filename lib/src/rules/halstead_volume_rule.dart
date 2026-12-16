@@ -47,6 +47,7 @@ class HalsteadVolumeRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// The explicit rule configuration, or null to consult `pqt_dart.yaml`.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -54,11 +55,14 @@ class HalsteadVolumeRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  HalsteadVolumeRule([this._config])
-    : super(
-        name: 'pqt_halstead_volume',
-        description: 'Halstead volume per function.',
-      );
+  HalsteadVolumeRule([
+    /// The configuration to use; when omitted, the project's `pqt_dart.yaml`
+    /// is consulted at analysis time.
+    this._config,
+  ]) : super(
+         name: 'pqt_halstead_volume',
+         description: 'Halstead volume per function.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -81,25 +85,48 @@ class HalsteadVolumeRule extends AnalysisRule {
   }
 }
 
+/// Scores every function-like node it visits against the volume limit.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule that reports the diagnostics.
   final HalsteadVolumeRule rule;
+
+  /// The maximum allowed Halstead volume.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Binds the reporting [rule] and the [limit] to score against.
+  _Visitor(
+    /// The rule that reports the diagnostics.
+    this.rule,
 
+    /// The maximum allowed Halstead volume.
+    this.limit,
+  );
+
+  /// Scores a [FunctionDeclaration] against the volume limit.
   @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
+  void visitFunctionDeclaration(
+    /// The declaration to measure.
+    FunctionDeclaration node,
+  ) {
     // The whole declaration is measured — signature tokens count too.
     _measure(node, nameToken: node.name);
   }
 
+  /// Scores a [MethodDeclaration] against the volume limit.
   @override
-  void visitMethodDeclaration(MethodDeclaration node) {
+  void visitMethodDeclaration(
+    /// The declaration to measure.
+    MethodDeclaration node,
+  ) {
     _measure(node, nameToken: node.name);
   }
 
+  /// Scores a [ConstructorDeclaration] against the volume limit.
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) {
+  void visitConstructorDeclaration(
+    /// The declaration to measure.
+    ConstructorDeclaration node,
+  ) {
     // An unnamed constructor's `name` is null (its name is the class name);
     // `errorRange` spans the constructor's name portion -- the class name
     // when unnamed, the full `Class.name` when named -- so the diagnostic
@@ -107,15 +134,34 @@ class _Visitor extends SimpleAstVisitor<void> {
     _measure(node, sourceRange: node.errorRange);
   }
 
+  /// Scores a standalone [FunctionExpression] against the volume limit.
   @override
-  void visitFunctionExpression(FunctionExpression node) {
+  void visitFunctionExpression(
+    /// The expression to measure.
+    FunctionExpression node,
+  ) {
     // A closure inside a named declaration folds into that declaration's
     // span; only the outermost standalone closure gets its own measure.
     if (!isStandaloneFunctionExpression(node)) return;
     _measure(node);
   }
 
-  void _measure(AstNode node, {Token? nameToken, SourceRange? sourceRange}) {
+  /// Measures [node] and reports when its volume exceeds [limit].
+  ///
+  /// The diagnostic is placed at [sourceRange] when given, otherwise at
+  /// [nameToken] when a real name token is available, otherwise at [node]
+  /// itself.
+  void _measure(
+    /// The declaration or expression to measure.
+    AstNode node, {
+
+    /// The token the function's name is reported at, when available.
+    Token? nameToken,
+
+    /// An explicit source range to report at, taking precedence over
+    /// [nameToken].
+    SourceRange? sourceRange,
+  }) {
     final volume = halsteadVolume(node);
     if (volume > limit) {
       if (sourceRange != null) {

@@ -40,6 +40,8 @@ class StatementCountRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// The configuration this rule was constructed with, or `null` to
+  /// consult `pqt_dart.yaml` at analysis time.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -47,11 +49,13 @@ class StatementCountRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  StatementCountRule([this._config])
-    : super(
-        name: 'pqt_statement_count',
-        description: 'Statements per function.',
-      );
+  StatementCountRule([
+    /// The configuration to enforce; defaults to the project config.
+    this._config,
+  ]) : super(
+         name: 'pqt_statement_count',
+         description: 'Statements per function.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -74,24 +78,47 @@ class StatementCountRule extends AnalysisRule {
   }
 }
 
+/// Visitor that measures statement counts and reports over-limit functions.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule that reports the diagnostics.
   final StatementCountRule rule;
+
+  /// The maximum statement count allowed before reporting.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Creates the visitor.
+  _Visitor(
+    /// The rule used to report violations.
+    this.rule,
 
+    /// The maximum statement count allowed.
+    this.limit,
+  );
+
+  /// Reports function declarations whose bodies exceed the limit.
   @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
+  void visitFunctionDeclaration(
+    /// The function declaration being visited.
+    FunctionDeclaration node,
+  ) {
     _measure(node, node.functionExpression.body, nameToken: node.name);
   }
 
+  /// Reports method declarations whose bodies exceed the limit.
   @override
-  void visitMethodDeclaration(MethodDeclaration node) {
+  void visitMethodDeclaration(
+    /// The method declaration being visited.
+    MethodDeclaration node,
+  ) {
     _measure(node, node.body, nameToken: node.name);
   }
 
+  /// Reports constructor declarations whose bodies exceed the limit.
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) {
+  void visitConstructorDeclaration(
+    /// The constructor declaration being visited.
+    ConstructorDeclaration node,
+  ) {
     // An unnamed constructor's `name` is null (its name is the class name);
     // `errorRange` spans the constructor's name portion -- the class name
     // when unnamed, the full `Class.name` when named -- so the diagnostic
@@ -99,16 +126,28 @@ class _Visitor extends SimpleAstVisitor<void> {
     _measure(node, node.body, sourceRange: node.errorRange);
   }
 
+  /// Reports standalone function expressions whose bodies exceed the limit.
   @override
-  void visitFunctionExpression(FunctionExpression node) {
+  void visitFunctionExpression(
+    /// The function expression being visited.
+    FunctionExpression node,
+  ) {
     if (!isStandaloneFunctionExpression(node)) return;
     _measure(node, node.body);
   }
 
+  /// Measures [body] and reports it when its count exceeds the limit.
   void _measure(
+    /// The function's declaration or expression node.
     AstNode node,
+
+    /// The body whose statements are counted, or `null` to skip.
     AstNode? body, {
+
+    /// The function's name token, used as the diagnostic position.
     Token? nameToken,
+
+    /// An explicit diagnostic range for the declaration site.
     SourceRange? sourceRange,
   }) {
     if (body == null) return;
@@ -127,14 +166,23 @@ class _Visitor extends SimpleAstVisitor<void> {
 
 /// Counts the statements of one function body.
 class _Counter {
+  /// Running tally of statements counted so far.
   int _count = 0;
 
-  int run(AstNode body) {
+  /// Runs the count over [body] and returns the total.
+  int run(
+    /// The function body whose statements are counted.
+    AstNode body,
+  ) {
     _visit(body);
     return _count;
   }
 
-  void _visit(AstNode node) {
+  /// Walks [node]'s subtree, incrementing the tally per statement.
+  void _visit(
+    /// The node whose subtree is walked.
+    AstNode node,
+  ) {
     // Nested named functions are excluded entirely: the declaration
     // wrapper (a FunctionDeclarationStatement) is invisible to the
     // enclosing count and the nested body is measured on its own.

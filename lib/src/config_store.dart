@@ -89,103 +89,114 @@ class ConfigStore {
     _cache[rootPath] = _CacheEntry(yamlState, aoState, result);
     return result;
   }
+}
 
-  /// The file's cache state, or `null` when it is absent. A
-  /// [FileSystemException] propagates to the caller (unreadable root).
-  static _FileState _stateOf(
-    /// The file whose cache state to read.
-    File file,
-  ) {
-    if (!file.existsSync()) return null;
-    return (file.lastModifiedSync(), file.lengthSync());
+/// The file's cache state, or `null` when it is absent. A
+/// [FileSystemException] propagates to the caller (unreadable root).
+_FileState _stateOf(
+  /// The file whose cache state to read.
+  File file,
+) {
+  if (!file.existsSync()) return null;
+  return (file.lastModifiedSync(), file.lengthSync());
+}
+
+/// Parses the dedicated `pqt_dart.yaml` [file]. A broken file yields the
+/// defaults plus an error message.
+ConfigResult _loadDedicatedFile(
+  /// The `pqt_dart.yaml` file to read and parse.
+  File file,
+) {
+  try {
+    final text = file.readAsStringSync();
+    return ConfigResult(config: PqtConfig.parseYaml(text, origin: file.path));
+  } on PqtConfigException catch (e) {
+    return _configError(e.message);
+  } on FileSystemException catch (e) {
+    return _configError(
+      'Could not read ${ConfigStore.configFileName}: ${e.message}',
+    );
+  }
+}
+
+/// The defaults paired with [message] as the error — the shape every
+/// broken-config outcome takes.
+ConfigResult _configError(
+  /// The error message paired with the defaults.
+  String message,
+) => ConfigResult(config: PqtConfig.defaults(), errorMessage: message);
+
+/// Extracts and parses the `pqt_dart:` section of the
+/// `analysis_options.yaml` [file]. An absent section — or an absent file —
+/// yields defaults without an error; an unreadable, unparseable or invalid
+/// one yields the defaults plus an error message.
+ConfigResult _loadAnalysisOptionsSection(
+  /// The `analysis_options.yaml` file to scan for the section.
+  File file,
+) {
+  final String text;
+  try {
+    text = file.readAsStringSync();
+  } on FileSystemException catch (e) {
+    return _configError(
+      'Could not read ${ConfigStore.analysisOptionsFileName}: '
+      '${e.message}',
+    );
   }
 
-  /// Parses the dedicated `pqt_dart.yaml` [file]. A broken file yields the
-  /// defaults plus an error message.
-  ConfigResult _loadDedicatedFile(
-    /// The `pqt_dart.yaml` file to read and parse.
-    File file,
-  ) {
-    try {
-      final text = file.readAsStringSync();
-      return ConfigResult(config: PqtConfig.parseYaml(text, origin: file.path));
-    } on PqtConfigException catch (e) {
-      return ConfigResult(
-        config: PqtConfig.defaults(),
-        errorMessage: e.message,
-      );
-    } on FileSystemException catch (e) {
-      return ConfigResult(
-        config: PqtConfig.defaults(),
-        errorMessage: 'Could not read $configFileName: ${e.message}',
-      );
-    }
+  final dynamic doc;
+  try {
+    doc = loadYaml(text);
+  } on YamlException catch (e) {
+    return _configError(
+      'Could not parse ${ConfigStore.analysisOptionsFileName}: '
+      '${e.message}',
+    );
   }
+  return _parseOptionsDoc(doc);
+}
 
-  /// Extracts and parses the `pqt_dart:` section of the
-  /// `analysis_options.yaml` [file]. An absent section — or an absent file —
-  /// yields defaults without an error; an unreadable, unparseable or invalid
-  /// one yields the defaults plus an error message.
-  ConfigResult _loadAnalysisOptionsSection(
-    /// The `analysis_options.yaml` file to scan for the section.
-    File file,
-  ) {
-    final String text;
-    try {
-      text = file.readAsStringSync();
-    } on FileSystemException catch (e) {
-      return ConfigResult(
-        config: PqtConfig.defaults(),
-        errorMessage: 'Could not read $analysisOptionsFileName: ${e.message}',
-      );
-    }
-
-    final dynamic doc;
-    try {
-      doc = loadYaml(text);
-    } on YamlException catch (e) {
-      return ConfigResult(
-        config: PqtConfig.defaults(),
-        errorMessage: 'Could not parse $analysisOptionsFileName: ${e.message}',
-      );
-    }
-    if (doc == null) {
-      return ConfigResult(config: PqtConfig.defaults());
-    }
-    if (doc is! Map) {
-      return ConfigResult(
-        config: PqtConfig.defaults(),
-        errorMessage: 'top level of $analysisOptionsFileName must be a mapping',
-      );
-    }
-
-    // Keys are stringified while scanning: YAML map keys are scalars, and
-    // this mirrors PqtConfig.parseDocument's key handling.
-    dynamic section;
-    for (final entry in doc.entries) {
-      if ('${entry.key}' == configSectionName) {
-        section = entry.value;
-        break;
-      }
-    }
-    if (section == null) {
-      return ConfigResult(config: PqtConfig.defaults());
-    }
-
-    try {
-      return ConfigResult(
-        config: PqtConfig.parseDocument(
-          section,
-          where: '$analysisOptionsFileName ($configSectionName section)',
-        ),
-      );
-    } on PqtConfigException catch (e) {
-      return ConfigResult(
-        config: PqtConfig.defaults(),
-        errorMessage: e.message,
-      );
-    }
+/// Validates and parses the root mapping of `analysis_options.yaml`:
+/// absent/empty content and a missing `pqt_dart` section yield defaults
+/// without an error; anything invalid yields defaults plus a message.
+ConfigResult _parseOptionsDoc(
+  /// The parsed root content (null = absent or empty file).
+  dynamic doc,
+) {
+  if (doc == null) return ConfigResult(config: PqtConfig.defaults());
+  if (doc is! Map) {
+    return _configError(
+      'top level of ${ConfigStore.analysisOptionsFileName} '
+      'must be a mapping',
+    );
   }
+  final section = _findConfigSection(doc);
+  if (section == null) return ConfigResult(config: PqtConfig.defaults());
+  try {
+    return ConfigResult(
+      config: PqtConfig.parseDocument(
+        section,
+        where:
+            '${ConfigStore.analysisOptionsFileName} '
+            '(${ConfigStore.configSectionName} section)',
+      ),
+    );
+  } on PqtConfigException catch (e) {
+    return _configError(e.message);
+  }
+}
+
+/// The `pqt_dart:` section value, or `null` when absent. Keys are
+/// stringified while scanning: YAML map keys are scalars, and this mirrors
+/// PqtConfig.parseDocument's key handling.
+dynamic _findConfigSection(
+  /// The root mapping of `analysis_options.yaml`.
+  Map<dynamic, dynamic> doc,
+) {
+  for (final entry in doc.entries) {
+    if ('${entry.key}' == ConfigStore.configSectionName) return entry.value;
+  }
+  return null;
 }
 
 /// One project root's cached load state: both files' observable states and

@@ -34,6 +34,8 @@ class SlocRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// The optional config override passed to the constructor; when
+  /// `null`, the project's `pqt_dart.yaml` is consulted instead.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -41,8 +43,11 @@ class SlocRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  SlocRule([this._config])
-    : super(name: 'pqt_sloc', description: 'Lines of code per file.');
+  SlocRule([
+    /// The optional config override, or `null` to consult the project's
+    /// `pqt_dart.yaml` at analysis time.
+    this._config,
+  ]) : super(name: 'pqt_sloc', description: 'Lines of code per file.');
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -61,14 +66,31 @@ class SlocRule extends AnalysisRule {
   }
 }
 
+/// Walks the unit's token chain and counts the lines touched by code
+/// tokens, reporting the unit when the count exceeds the limit.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule that reports the line-of-code violation.
   final SlocRule rule;
+
+  /// The maximum number of code lines allowed per file.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Binds the owning rule and the limit this visitor checks against.
+  _Visitor(
+    /// The rule that reports the violation when the limit is exceeded.
+    this.rule,
 
+    /// The maximum number of code lines allowed per file.
+    this.limit,
+  );
+
+  /// Reports the unit at its first code token when the number of lines
+  /// touched by code tokens exceeds the limit.
   @override
-  void visitCompilationUnit(CompilationUnit node) {
+  void visitCompilationUnit(
+    /// The visited compilation unit whose lines of code are counted.
+    CompilationUnit node,
+  ) {
     final lineInfo = node.lineInfo;
     final codeLines = <int>{};
     Token? anchor;

@@ -39,6 +39,8 @@ class NestingRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// The explicit configuration override, or `null` to consult the project's
+  /// `pqt_dart.yaml` at analysis time.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -47,11 +49,14 @@ class NestingRule extends AnalysisRule {
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is positional
   /// so the private field can use an initializing formal (named parameters may
   /// not start with `_`).
-  NestingRule([this._config])
-    : super(
-        name: 'pqt_nesting',
-        description: 'Control-flow block nesting depth per function.',
-      );
+  NestingRule([
+    /// The explicit configuration override, or `null` to consult the
+    /// project's `pqt_dart.yaml` at analysis time.
+    this._config,
+  ]) : super(
+         name: 'pqt_nesting',
+         description: 'Control-flow block nesting depth per function.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -74,24 +79,48 @@ class NestingRule extends AnalysisRule {
   }
 }
 
+/// Visits each registered node kind and measures its nesting depth against
+/// the configured limit.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule used to report over-limit nesting.
   final NestingRule rule;
+
+  /// The maximum allowed nesting depth.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Binds the reporting rule and the configured limit for one pass.
+  _Visitor(
+    /// The rule used to report over-limit nesting.
+    this.rule,
 
+    /// The maximum allowed nesting depth.
+    this.limit,
+  );
+
+  /// Checks a named function declaration's body against the limit.
   @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
+  void visitFunctionDeclaration(
+    /// The declaration whose function-expression body is measured.
+    FunctionDeclaration node,
+  ) {
     _measure(node, node.functionExpression.body, nameToken: node.name);
   }
 
+  /// Checks a method declaration's body against the limit.
   @override
-  void visitMethodDeclaration(MethodDeclaration node) {
+  void visitMethodDeclaration(
+    /// The declaration whose body is measured.
+    MethodDeclaration node,
+  ) {
     _measure(node, node.body, nameToken: node.name);
   }
 
+  /// Checks a constructor declaration's body against the limit.
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) {
+  void visitConstructorDeclaration(
+    /// The declaration whose body is measured.
+    ConstructorDeclaration node,
+  ) {
     // An unnamed constructor's `name` is null (its name is the class name);
     // `errorRange` spans the constructor's name portion -- the class name
     // when unnamed, the full `Class.name` when named -- so the diagnostic
@@ -99,16 +128,30 @@ class _Visitor extends SimpleAstVisitor<void> {
     _measure(node, node.body, sourceRange: node.errorRange);
   }
 
+  /// Checks a standalone function expression against the limit.
   @override
-  void visitFunctionExpression(FunctionExpression node) {
+  void visitFunctionExpression(
+    /// The expression to measure when it stands alone.
+    FunctionExpression node,
+  ) {
     if (!isStandaloneFunctionExpression(node)) return;
     _measure(node, node.body);
   }
 
+  /// Measures [body]'s nesting depth and reports when it exceeds the limit,
+  /// anchoring the diagnostic at [nameToken], [sourceRange], or [node] in
+  /// that order of preference.
   void _measure(
+    /// The node the diagnostic falls back to when nothing else is available.
     AstNode node,
+
+    /// The body whose nesting depth is measured; `null` skips the check.
     AstNode? body, {
+
+    /// Token the diagnostic is anchored at, when non-synthetic.
     Token? nameToken,
+
+    /// Explicit range for the diagnostic, taking precedence over the others.
     SourceRange? sourceRange,
   }) {
     if (body == null) return;
@@ -127,11 +170,22 @@ class _Visitor extends SimpleAstVisitor<void> {
 
 /// Computes the maximum control-flow nesting depth of one function body.
 class _DepthWalker {
-  int run(AstNode body) => _depthWithin(body, 0);
+  /// Computes the maximum control-flow nesting depth reachable within
+  /// [body], starting the search at depth 0.
+  int run(
+    /// The body whose nesting depth is computed.
+    AstNode body,
+  ) => _depthWithin(body, 0);
 
   /// Returns the deepest control-flow body reachable within [node], given
   /// that [node]'s own contents sit at [depth].
-  int _depthWithin(AstNode node, int depth) {
+  int _depthWithin(
+    /// The node whose descendants are searched.
+    AstNode node,
+
+    /// The nesting depth assigned to [node]'s own contents.
+    int depth,
+  ) {
     // Nested named functions restart depth and are measured independently.
     if (node is FunctionDeclaration ||
         node is MethodDeclaration ||
@@ -191,5 +245,12 @@ class _DepthWalker {
     }
   }
 
-  static int _deeper(int a, int b) => a > b ? a : b;
+  /// Returns whichever of [a] or [b] represents the greater depth.
+  static int _deeper(
+    /// The first candidate depth.
+    int a,
+
+    /// The second candidate depth.
+    int b,
+  ) => a > b ? a : b;
 }
