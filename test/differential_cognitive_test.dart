@@ -992,22 +992,24 @@ int recursion(int n, bool a) {
   // ---------------------------------------------------------------------
 
   void test_closure_folds_into_enclosing_function_clean() async {
-    // The closure body contributes to the enclosing function's score:
-    // one if inside the closure (+1) plus one && run (+1) = 2, with no
-    // depth penalty for folded closure bodies.
+    // FINDING: T8-B1 semantics fix — a folded closure body now sits one
+    // level deeper, so this fixture measures 3 (the if at closure depth 1
+    // earns +2 and the `&&` run +1), not the 2 the old depth-0 semantics
+    // produced. Re-adjudicated in place; stem kept verbatim.
     await _assertCleanAtLimit('''
 void closureFolds(bool a) {
   [true].forEach((x) {
     if (a && x) {}
   });
 }
-''', 2);
+''', 3);
   }
 
   void test_closure_folds_into_enclosing_function_fires() async {
-    // The closure body contributes to the enclosing function's score:
-    // one if inside the closure (+1) plus one && run (+1) = 2, with no
-    // depth penalty for folded closure bodies.
+    // FINDING: T8-B1 semantics fix — a folded closure body now sits one
+    // level deeper, so this fixture measures 3 (the if at closure depth 1
+    // earns +2 and the `&&` run +1), not the 2 the old depth-0 semantics
+    // produced. Re-adjudicated in place; stem kept verbatim.
     await _assertFiresAtLimit(
       '''
 void closureFolds(bool a) {
@@ -1017,7 +1019,7 @@ void closureFolds(bool a) {
 }
 ''',
       'closureFolds',
-      2,
+      3,
     );
   }
 
@@ -1149,6 +1151,10 @@ class alpha {
 
   void
   test_closure_in_named_function_reports_on_declaration_only_clean() async {
+    // FINDING: T8-B1 semantics fix — a folded closure body now sits one
+    // level deeper, so each if earns +2 and this fixture measures 4 (two
+    // ifs at closure depth 1), not the 2 the old depth-0 semantics
+    // produced. Re-adjudicated in place; stem kept verbatim.
     await _assertCleanAtLimit('''
 void hostFn() {
   final f = (bool c) {
@@ -1157,11 +1163,15 @@ void hostFn() {
   };
   f(true);
 }
-''', 2);
+''', 4);
   }
 
   void
   test_closure_in_named_function_reports_on_declaration_only_fires() async {
+    // FINDING: T8-B1 semantics fix — a folded closure body now sits one
+    // level deeper, so each if earns +2 and this fixture measures 4 (two
+    // ifs at closure depth 1), not the 2 the old depth-0 semantics
+    // produced. Re-adjudicated in place; stem kept verbatim.
     await _assertFiresAtLimit(
       '''
 void hostFn() {
@@ -1173,7 +1183,7 @@ void hostFn() {
 }
 ''',
       'hostFn',
-      2,
+      4,
     );
   }
 }

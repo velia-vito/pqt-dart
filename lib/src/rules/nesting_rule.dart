@@ -19,6 +19,16 @@ import 'function_scope.dart';
 /// * The function body starts at depth 0; entering the body of an `if`, a
 ///   loop, a `switch` (statement or expression), or a ternary branch adds one
 ///   level.
+/// * Collection `if`/`for` elements count like statement `if`s and loops:
+///   the element's body sits one level deeper (T8-B1 node-gap fix).
+/// * A case clause's `when` guard is a header condition: its expression is
+///   evaluated at the case's own depth and earns no level of its own — the
+///   case body already sits one level below the switch (T8-B1: `if`/
+///   element conditions and switch members are handled explicitly so the
+///   guard's depth is pinned; a `switch`-EXPRESSION case is not handled
+///   explicitly — the case kinds share no common public interface — but
+///   the default children walk evaluates its guard at the case's own
+///   depth anyway, so the pin holds on that path too).
 /// * An `else if` chain does not add levels: every body in the chain sits at
 ///   the same depth as the first `if`'s body. A plain `else` body sits at the
 ///   same depth as its `if`'s body.
@@ -208,6 +218,13 @@ class _DepthWalker {
     switch (node) {
       case IfStatement():
         var max = _depthWithin(node.expression, depth);
+        // Pattern-matching syntax (`if (x case P when G)`) carries the
+        // pattern and optional guard in a CaseClause; its contents are
+        // header conditions at the if's own depth.
+        final caseClause = node.caseClause;
+        if (caseClause != null) {
+          max = _deeper(max, _depthWithin(caseClause, depth));
+        }
         max = _deeper(max, _depthWithin(node.thenStatement, depth + 1));
         final elseStatement = node.elseStatement;
         if (elseStatement != null) {
@@ -216,6 +233,23 @@ class _DepthWalker {
             max = _deeper(max, _depthWithin(elseStatement, depth));
           } else {
             max = _deeper(max, _depthWithin(elseStatement, depth + 1));
+          }
+        }
+        return max;
+      case IfElement():
+        var max = _depthWithin(node.expression, depth);
+        final caseClause = node.caseClause;
+        if (caseClause != null) {
+          max = _deeper(max, _depthWithin(caseClause, depth));
+        }
+        max = _deeper(max, _depthWithin(node.thenElement, depth + 1));
+        final elseElement = node.elseElement;
+        if (elseElement != null) {
+          if (elseElement is IfElement) {
+            // `else if`: the element chain stays at the original depth.
+            max = _deeper(max, _depthWithin(elseElement, depth));
+          } else {
+            max = _deeper(max, _depthWithin(elseElement, depth + 1));
           }
         }
         return max;
@@ -230,6 +264,17 @@ class _DepthWalker {
           );
         }
         return max;
+      case ForElement():
+        // The loop parts stay at the element's depth; the body element
+        // sits one level deeper (mirrors statement loops).
+        var max = depth;
+        for (final child in node.childEntities.whereType<AstNode>()) {
+          max = _deeper(
+            max,
+            _depthWithin(child, child is CollectionElement ? depth + 1 : depth),
+          );
+        }
+        return max;
       case SwitchStatement():
         var max = _depthWithin(node.expression, depth);
         for (final member in node.members) {
@@ -237,6 +282,11 @@ class _DepthWalker {
         }
         return max;
       case SwitchExpression():
+        // Pinned gap (T8-B1): the cases are `SwitchExpressionCase` nodes,
+        // which fall through to the default children walk — their contents
+        // (including a `when`-guard's expression) are all evaluated at the
+        // depth handed to the case itself, so the guard-depth pin holds on
+        // that path too.
         var max = _depthWithin(node.expression, depth);
         for (final switchCase in node.cases) {
           max = _deeper(max, _depthWithin(switchCase, depth + 1));
@@ -246,6 +296,32 @@ class _DepthWalker {
         var max = _depthWithin(node.condition, depth);
         max = _deeper(max, _depthWithin(node.thenExpression, depth + 1));
         max = _deeper(max, _depthWithin(node.elseExpression, depth + 1));
+        return max;
+      case CaseClause():
+        // The `when` guard is a header condition: its expression is
+        // evaluated at the case's own depth and earns no level of its own
+        // (the case body already sits one level below the switch). Handled
+        // explicitly so the guard's depth is pinned on every path that
+        // reaches a case clause — switch members, switch-expression cases,
+        // and `IfElement` conditions.
+        var max = depth;
+        final whenClause = node.guardedPattern.whenClause;
+        if (whenClause != null) {
+          max = _deeper(max, _depthWithin(whenClause.expression, depth));
+        }
+        for (final child in node.childEntities.whereType<AstNode>()) {
+          max = _deeper(max, _depthWithin(child, depth));
+        }
+        return max;
+      case SwitchPatternCase():
+        var max = depth;
+        final whenClause = node.guardedPattern.whenClause;
+        if (whenClause != null) {
+          max = _deeper(max, _depthWithin(whenClause.expression, depth));
+        }
+        for (final child in node.childEntities.whereType<AstNode>()) {
+          max = _deeper(max, _depthWithin(child, depth));
+        }
         return max;
       default:
         // Includes try/catch/finally, which are transparent.

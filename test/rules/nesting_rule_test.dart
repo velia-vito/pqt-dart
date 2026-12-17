@@ -264,4 +264,95 @@ void host() {
       lint(source.indexOf('host'), 'host'.length),
     ]);
   }
+
+  // ---------------------------------------------------------------------
+  // T8-B1 regressions: collection if/for elements count toward the depth
+  // and case-clause guards sit at the case's own depth. Each fixture's
+  // measured depth is pinned via messageContainsAll.
+  // ---------------------------------------------------------------------
+
+  void test_nested_if_elements_add_levels() async {
+    _useLimit(1);
+    // The outer if element's then body sits one level deep, and the INNER
+    // if element found there puts its own bodies one level deeper still:
+    // depth 2 > 1. Under the old semantics collection if-elements were
+    // transparent, so this was clean.
+    final source = '''
+void nu(bool a, bool b) {
+  final xs = [if (a) if (b) 1 else 2 else 3];
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('nu'),
+        'nu'.length,
+        messageContainsAll: [
+          'nu has a control-flow nesting depth of 2, exceeding the limit of 1.',
+        ],
+      ),
+    ]);
+  }
+
+  void test_nested_for_elements_add_levels() async {
+    _useLimit(1);
+    // The outer for element's body (the inner for element) sits one level
+    // deep and the inner element's body one deeper still: depth 2 > 1.
+    // Under the old semantics collection for-elements were transparent.
+    final source = '''
+void xi() {
+  final xs = [for (var i = 0; i < 3; i++) for (var j = 0; j < i; j++) j];
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('xi'),
+        'xi'.length,
+        messageContainsAll: [
+          'xi has a control-flow nesting depth of 2, exceeding the limit of 1.',
+        ],
+      ),
+    ]);
+  }
+
+  void test_if_case_guard_sits_at_the_ifs_depth() async {
+    _useLimit(1);
+    // The if-case `when` guard is a header condition at the if's own
+    // depth (0): the guard's ternary branches sit one level deep, so the
+    // deepest content is exactly depth 1 — clean at limit 1. Charging
+    // the guard a level of its own would push the branches to depth 2 and
+    // fire: the clean assertion is the pin proving the guard adds no
+    // level. (The config parser rejects limit 0, so the old
+    // fires-at-limit-0 form of this pin is unavailable.)
+    final source = '''
+void omicron(Object? x, bool c) {
+  if (x case final int n when (c ? n : 0) > 0) {}
+}
+''';
+    await assertNoDiagnostics(source);
+  }
+
+  void test_switch_expression_guard_sits_at_case_depth() async {
+    _useLimit(1);
+    // Switch-expression cases are `SwitchExpressionCase` nodes, which the
+    // walker does not handle explicitly — they fall through to the
+    // default children walk, whose contents all sit at the case's own
+    // depth. The guard's ternary branches therefore sit one level below
+    // the case: depth 2 (measured value confirmed by probe), matching
+    // the explicit CaseClause/SwitchPatternCase pin.
+    final source = '''
+int pi(int x, bool c) => switch (x) {
+  final int n when (c ? n : 0) > 0 => n,
+  _ => 0,
+};
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('pi'),
+        'pi'.length,
+        messageContainsAll: [
+          'pi has a control-flow nesting depth of 2, exceeding the limit of 1.',
+        ],
+      ),
+    ]);
+  }
 }

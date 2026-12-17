@@ -2,11 +2,9 @@ import 'package:analyzer/analysis_rule/analysis_rule.dart';
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
-import 'package:analyzer/source/source_range.dart';
 
 import '../config.dart';
 import '../pqt_config_access.dart';
@@ -38,6 +36,13 @@ typedef _CatchSink = void Function(CatchClause);
 /// whose type resolves through the on-type). Deferred uses count: an
 /// identifier inside a nested closure inside the body is a use.
 ///
+/// Throw surfacing is closure-aware (T8-B1): a `throw`/`rethrow` inside a
+/// closure counts ONLY when that closure is lexically invoked in the try
+/// scope — as the callee of an invocation (`(() {...})()`, parenthesized
+/// or bare) or as a named or positional argument of one (`f(cb: c)`,
+/// `f(c)`, `Timer(duration, c)`). An uncalled closure's throw never
+/// surfaces into the enclosing catch scope.
+///
 /// Documented edges:
 ///
 /// * An `on`-only clause (no capture parameter) is only flagged for an
@@ -48,6 +53,16 @@ typedef _CatchSink = void Function(CatchClause);
 ///   guarantee meaningful counts.
 /// * Only the exception parameter matters: an unused stack-trace
 ///   parameter alongside a used exception is clean.
+/// * Invocation detection is lexical (the parent chain): a closure
+///   called through a variable (`final c = () {...}; c();`) is NOT
+///   detected — its literal's lexical position is the declaration — so
+///   its throw stays inside it. False negatives beat false positives.
+/// * The `catch (_)` wildcard is not special-cased (audit item,
+///   DECLINED): exempting `_` would rest on a weak analogy to the
+///   standard `empty_catches` lint — `_` there marks an intentionally
+///   EMPTY body, while this rule counts silent DISCARD regardless of the
+///   parameter's shape, and an unused `_` is precisely the clearest
+///   declaration of intent to swallow. The divergence is deliberate.
 ///
 /// Counting is per measured function (function family): catches inside
 /// nested closures fold into the enclosing declaration (catches are
@@ -55,6 +70,11 @@ typedef _CatchSink = void Function(CatchClause);
 /// measured separately); catches inside local functions belong to those
 /// functions, never to the enclosing one (local functions measure on
 /// their own — no double counting).
+///
+/// Reporting is per swallowed clause (T8-B1 anchor fix): when a scope's
+/// swallowed count exceeds the limit, EVERY swallowed catch clause carries
+/// a diagnostic anchored at the clause itself, each reporting the scope's
+/// total swallowed count and the limit.
 ///
 /// Delta over the standard `empty_catches` lint: comment-only bodies,
 /// unused exception parameters without throw/rethrow, and per-function
@@ -139,21 +159,21 @@ class _Visitor extends SimpleAstVisitor<void> {
   void visitFunctionDeclaration(
     /// The function declaration node being visited.
     FunctionDeclaration node,
-  ) => _measure(node, nameToken: node.name);
+  ) => _measure(node);
 
   /// Measures swallowed exceptions inside the function/method/constructor body.
   @override
   void visitMethodDeclaration(
     /// The method declaration node being visited.
     MethodDeclaration node,
-  ) => _measure(node, nameToken: node.name);
+  ) => _measure(node);
 
   /// Measures swallowed exceptions inside the function/method/constructor body.
   @override
   void visitConstructorDeclaration(
     /// The constructor declaration node being visited.
     ConstructorDeclaration node,
-  ) => _measure(node, sourceRange: node.errorRange);
+  ) => _measure(node);
 
   /// Measures swallowed exceptions inside a standalone closure body.
   @override
@@ -168,37 +188,33 @@ class _Visitor extends SimpleAstVisitor<void> {
   }
 
   /// Measures swallowed exceptions inside the given scope.
+  ///
+  /// When more clauses swallow than the limit tolerates, every swallowed
+  /// catch clause is reported — one lint per clause, anchored at the
+  /// clause itself — each carrying the scope's total swallowed count and
+  /// the limit (T8-B1 anchor fix: the diagnostic points at each offending
+  /// catch clause rather than at the function name).
   void _measure(
     /// The declaration scope whose body is searched.
-    AstNode scope, {
-
-    /// Optional name token used to report the finding.
-    Token? nameToken,
-
-    /// Explicit source range override for the report.
-    SourceRange? sourceRange,
-  }) {
-    var count = 0;
+    AstNode scope,
+  ) {
+    final swallowed = <CatchClause>[];
     for (final child in scope.childEntities.whereType<AstNode>()) {
       _collect(child, (
         /// The catch clause found during the walk.
         clause,
       ) {
-        if (_isSwallowed(clause)) count++;
+        if (_isSwallowed(clause)) swallowed.add(clause);
       });
     }
-    if (count <= limit) return;
+    if (swallowed.length <= limit) return;
     final unit = _context.currentUnit?.unit ?? _context.definingUnit.unit;
     final entityName = functionEntityName(scope, unit.lineInfo);
-    if (sourceRange != null) {
-      rule.reportAtSourceRange(
-        sourceRange,
-        arguments: [entityName, count, limit],
+    for (final clause in swallowed) {
+      rule.reportAtNode(
+        clause,
+        arguments: [entityName, swallowed.length, limit],
       );
-    } else if (nameToken != null && !nameToken.isSynthetic) {
-      rule.reportAtToken(nameToken, arguments: [entityName, count, limit]);
-    } else {
-      rule.reportAtNode(scope, arguments: [entityName, count, limit]);
     }
   }
 
@@ -235,8 +251,9 @@ class _Visitor extends SimpleAstVisitor<void> {
     // (documented edge); bare `catch { }` is invalid Dart.
     if (parameter == null) return false;
     // The exception is surfaced when the body throws or rethrows
-    // anywhere in its subtree (deferred surfacing counts).
-    if (_containsThrowOrRethrow(clause.body)) return false;
+    // anywhere in its subtree (deferred surfacing counts), subject to the
+    // closure-lexing rule below.
+    if (_containsThrowOrRethrow(clause.body, null)) return false;
     // The exception is used when any identifier in the body resolves to
     // the parameter element. A null fragment element cannot prove
     // non-use — do not flag (false negatives beat false positives).
@@ -245,14 +262,73 @@ class _Visitor extends SimpleAstVisitor<void> {
     return !_containsUse(clause.body, element);
   }
 
-  /// Returns whether the given subtree contains a throw or rethrow statement.
+  /// Returns whether the given subtree contains a throw or rethrow
+  /// statement that surfaces into the subtree's own scope.
+  ///
+  /// Closure-awareness (T8-B1): a [FunctionExpression]'s body is searched
+  /// only when the closure is lexically invoked within the subtree
+  /// ([_isInvokedClosure]); an uncalled closure's throw never surfaces.
   static bool _containsThrowOrRethrow(
     /// The AST subtree to search.
     AstNode node,
+
+    /// The node that lexically contains [node], or null at the subtree
+    /// root.
+    AstNode? parent,
   ) {
     if (node is ThrowExpression || node is RethrowExpression) return true;
+    if (node is FunctionExpression && !_isInvokedClosure(node, parent)) {
+      return false;
+    }
     for (final child in node.childEntities.whereType<AstNode>()) {
-      if (_containsThrowOrRethrow(child)) return true;
+      if (_containsThrowOrRethrow(child, node)) return true;
+    }
+    return false;
+  }
+
+  /// Returns whether [closure] is lexically invoked by its [parent].
+  ///
+  /// An invocation counts when the closure — after peeling any
+  /// parenthesization (`(c)()` groups it before calling) — is the callee
+  /// of an [InvocationExpression] (`function == closure`: `c()`,
+  /// `(c)()`), a named argument of a call (`f(cb: c)`: the parent
+  /// [Argument] whose `argumentExpression` is the closure), or a
+  /// positional argument of a call or construction (`f(c)`: the
+  /// analyzer places a positional argument expression directly in the
+  /// [ArgumentList], whose parent is the invocation). Any other lexical
+  /// position (a variable declaration, a collection literal) leaves the
+  /// closure's throws inside it.
+  static bool _isInvokedClosure(
+    /// The closure to inspect.
+    FunctionExpression closure,
+
+    /// The lexical parent of [closure], or null when it has none.
+    AstNode? parent,
+  ) {
+    // Peel parentheses: `(c)()` groups the closure before invoking it.
+    AstNode expression = closure;
+    while (expression.parent is ParenthesizedExpression) {
+      expression = expression.parent!;
+    }
+    // Callee of an invocation: `c()`, `(c)()`.
+    final calleeParent = expression.parent;
+    if (calleeParent is InvocationExpression &&
+        calleeParent.function == expression) {
+      return true;
+    }
+    // Named argument of a call: `f(cb: c)`.
+    if (parent is Argument && parent.argumentExpression == closure) {
+      return true;
+    }
+    // Positional argument of a call or construction: `f(c)` — a
+    // positional argument expression sits directly in the ArgumentList
+    // (only named arguments get an Argument wrapper).
+    if (parent is ArgumentList) {
+      final grandparent = parent.parent;
+      if (grandparent is InvocationExpression ||
+          grandparent is InstanceCreationExpression) {
+        return true;
+      }
     }
     return false;
   }

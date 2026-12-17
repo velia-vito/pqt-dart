@@ -19,22 +19,44 @@ import 'function_scope.dart';
 /// whitepaper):
 ///
 /// * +1 plus the current nesting depth for each control-flow break: `if`,
-///   loops (`for`, `while`, `do-while`), `switch`, `catch`, and the ternary
-///   operator.
-/// * +1 flat for each `else if` in a chain (a plain `else` adds nothing).
+///   loops (`for`, `while`, `do-while`), `switch`, `catch`, the ternary
+///   operator, and each pattern `when`-guard carried by an `if`/element
+///   condition or a `switch` statement's member (`case ... when ...`; the
+///   guard is charged at its case's depth). A `switch`-EXPRESSION case's
+///   `when`-guard earns NO increment — only its condition content is
+///   scored (the three case kinds share no common public interface, so
+///   expression cases fall through to the children walk; T8-B1 pinned
+///   this asymmetry deliberately).
+/// * +1 flat for each `else if` in a chain (a plain `else` adds nothing);
+///   a chained condition is scored like any if condition (its own nested
+///   control flow counts at the chain's depth).
 /// * +1 flat for labeled `break`/`continue` jumps.
 /// * +1 flat for recursion (the function referencing itself, counted once).
 /// * +1 flat per maximal run of identical binary logical operators
 ///   (`a && b && c` counts once).
 ///
+/// Collection `if`/`for` elements (`[if (c) x for (final i in xs) y]`)
+/// score like statement `if`s and loops: the element earns +1 plus depth
+/// and its body sits one level deeper.
+///
 /// Closures (function expressions) count toward the enclosing named
-/// function; nested *named* functions are measured independently and do not
-/// contribute to the enclosing function's score.
+/// function, and a closure's BODY is visited one nesting level deeper than
+/// the scope that contains it: functions and closures nested inside
+/// functions accumulate depth — the SonarSource-alignment rationale for
+/// the closure +1 (T8-B1 flagged decision): a nested function or lambda
+/// raises the nesting level of everything it contains. Nested closures
+/// accumulate one level per lexical nesting.
+///
+/// Nested *named* functions are measured independently and do not
+/// contribute to the enclosing function's score (their bodies restart at
+/// depth 0 in their own measurement).
 ///
 /// Standalone function expressions — the outermost closure not lexically
 /// inside a named function declaration — are measured on their own; the
-/// diagnostic points at the whole expression. Recursion inside a standalone
-/// closure earns no bonus: there is no declared element to compare against.
+/// diagnostic points at the whole expression. A standalone closure's own
+/// body starts at depth 0 (the closure level is not charged to itself).
+/// Recursion inside a standalone closure earns no bonus: there is no
+/// declared element to compare against.
 class CognitiveComplexityRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -237,6 +259,11 @@ class _Scorer {
       case IfStatement():
         _score += 1 + depth;
         _visit(node.expression, depth);
+        // Pattern-matching syntax (`if (x case P when G)`) carries the
+        // pattern and optional guard in a CaseClause; score it like any
+        // other condition content at the if's own depth.
+        final caseClause = node.caseClause;
+        if (caseClause != null) _visit(caseClause, depth);
         _visit(node.thenStatement, depth + 1);
         _visitElseChain(node.elseStatement, depth);
       case ForStatement():
@@ -246,6 +273,16 @@ class _Scorer {
         for (final child in node.childEntities.whereType<AstNode>()) {
           _visit(child, child is Statement ? depth + 1 : depth);
         }
+      case IfElement():
+        _score += 1 + depth;
+        _visitIfElementBody(node, depth);
+      case ForElement():
+        _score += 1 + depth;
+        // The loop parts stay at the element's depth; the body element
+        // sits one level deeper (mirrors statement loops).
+        for (final child in node.childEntities.whereType<AstNode>()) {
+          _visit(child, child is CollectionElement ? depth + 1 : depth);
+        }
       case SwitchStatement():
         _score += 1 + depth;
         _visit(node.expression, depth);
@@ -253,11 +290,31 @@ class _Scorer {
           _visit(member, depth + 1);
         }
       case SwitchExpression():
+        // Pinned gap (T8-B1): the cases are `SwitchExpressionCase` nodes,
+        // which fall through to the default children walk below — a case's
+        // `when`-guard earns no increment (unlike CaseClause and
+        // SwitchPatternCase); the guard's condition content is still
+        // scored at the case's depth.
         _score += 1 + depth;
         _visit(node.expression, depth);
         for (final switchCase in node.cases) {
           _visit(switchCase, depth + 1);
         }
+      case CaseClause():
+        // A pattern `when`-guard is a control-flow break charged at the
+        // case's own depth; the guard's condition is scored once via the
+        // children walk below.
+        if (node.guardedPattern.whenClause != null) _score += 1 + depth;
+        _visitChildren(node, depth);
+      case SwitchPatternCase():
+        if (node.guardedPattern.whenClause != null) _score += 1 + depth;
+        _visitChildren(node, depth);
+      case FunctionExpression():
+        // A closure folded into the measured function: its body sits one
+        // nesting level deeper — functions and closures nested inside
+        // functions accumulate depth (SonarSource alignment; see the rule
+        // doc-comment).
+        _visit(node.body, depth + 1);
       case CatchClause():
         _score += 1 + depth;
         _visit(node.body, depth + 1);
@@ -280,8 +337,9 @@ class _Scorer {
   }
 
   /// Handles the `else` part of an [IfStatement] at the if's own [depth]:
-  /// a chained `else if` adds a flat increment without nesting, while a
-  /// plain `else` body sits one level deeper like the `if` body.
+  /// a chained `else if` adds a flat increment without nesting (its
+  /// condition is scored like any if condition), while a plain `else` body
+  /// sits one level deeper like the `if` body.
   void _visitElseChain(
     /// The `else` statement to handle, or null.
     AstNode? elseStatement,
@@ -292,11 +350,51 @@ class _Scorer {
     if (elseStatement == null) return;
     if (elseStatement is IfStatement) {
       _score += 1;
+      _visit(elseStatement.expression, depth);
+      final caseClause = elseStatement.caseClause;
+      if (caseClause != null) _visit(caseClause, depth);
       _visit(elseStatement.thenStatement, depth + 1);
       _visitElseChain(elseStatement.elseStatement, depth);
       return;
     }
     _visit(elseStatement, depth + 1);
+  }
+
+  /// Scores an [IfElement]'s condition, `case` clause and body at [depth];
+  /// the element's own increment is charged by the caller.
+  void _visitIfElementBody(
+    /// The collection `if` element to score.
+    IfElement node,
+
+    /// The element's condition/body nesting depth.
+    int depth,
+  ) {
+    _visit(node.expression, depth);
+    final caseClause = node.caseClause;
+    if (caseClause != null) _visit(caseClause, depth);
+    _visit(node.thenElement, depth + 1);
+    _visitElseElementChain(node.elseElement, depth);
+  }
+
+  /// Handles the `else` part of an [IfElement] at the element's own
+  /// [depth]: a chained `else if` adds a flat increment without nesting
+  /// (its condition is scored like any if condition), while any other
+  /// else element sits one level deeper like the `then` element.
+  void _visitElseElementChain(
+    /// The `else` element to handle, or null.
+    CollectionElement? elseElement,
+
+    /// The element's own nesting depth.
+    int depth,
+  ) {
+    if (elseElement == null) return;
+    if (elseElement is IfElement) {
+      _score += 1;
+      _visitIfElementBody(elseElement, depth);
+      _visitElseElementChain(elseElement.elseElement, depth);
+      return;
+    }
+    _visit(elseElement, depth + 1);
   }
 
   /// Counts [node]'s logical-operator run at [depth] and scores its

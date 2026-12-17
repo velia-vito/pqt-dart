@@ -52,14 +52,24 @@ class AwaitInLoopRuleTest extends AnalysisRuleTest {
   // Loops are for/for-in/while/do-while statements AND collection-for
   // (ForElement). A nested closure or local function is a boundary: its
   // awaits run when IT runs, not per iteration of the enclosing loop.
-  // Local functions are declarations and measure on their own; closures
-  // nested inside named declarations fold away (their awaits are neither
-  // attributed outward nor measured separately). Awaits in a local
-  // function's loop belong to that function, never to the enclosing one
-  // (no double counting). Scope = the function family; constructors can
-  // never fire (a constructor body cannot be async; any await inside one
-  // sits behind a closure boundary). Fires when the count EXCEEDS the
+  // A `for await` loop has NO AwaitExpression node for its implicit await —
+  // the await is the loop node's `awaitKeyword` TOKEN — so the LOOP NODE
+  // itself carries the occurrence: it counts when an OUTER loop encloses
+  // it (its implicit await runs per outer iteration), and a top-level
+  // `for await` — statement or collection-element form — is CLEAN (no
+  // loop ancestor). Local functions are declarations and measure on their
+  // own; closures nested inside named declarations fold away (their awaits
+  // are neither attributed outward nor measured separately). Awaits in a
+  // local function's loop belong to that function, never to the enclosing
+  // one (no double counting). Scope = the function family; constructors
+  // can never fire (a constructor body cannot be async; any await inside
+  // one sits behind a closure boundary). Fires when the count EXCEEDS the
   // limit (`await_in_loop`, default 0 — fire on any occurrence).
+  // Reporting is PER OCCURRENCE (T8-B1 anchor fix): when a scope fires,
+  // EVERY in-loop occurrence carries its own lint anchored at the
+  // occurrence itself — the `await ...` expression, or the whole
+  // `await for ... { ... }` statement for a `for await` header — each
+  // naming the scope and its total count.
   // ---------------------------------------------------------------------
 
   void test_await_in_for_in_loop_fires_at_limit_0() async {
@@ -77,8 +87,9 @@ Future<void> f() async {
   }
 }
 ''';
+    // The lint is anchored at the occurrence itself, not the function.
     await assertDiagnostics(source, [
-      lint(source.indexOf('f() async'), 'f'.length),
+      lint(source.indexOf('await g(i)'), 'await g(i)'.length),
     ]);
   }
 
@@ -131,8 +142,21 @@ Future<void> f() async {
   }
 }
 ''';
+    // Per-occurrence reporting: one lint per in-loop await, each anchored
+    // at the occurrence itself; each carries the scope's total count.
+    final first = source.indexOf('await g(i)');
+    final second = source.indexOf('await g(i)', first + 1);
     await assertDiagnostics(source, [
-      lint(source.indexOf('f() async'), 'f'.length),
+      lint(
+        first,
+        'await g(i)'.length,
+        messageContainsAll: ['f has 2 awaits inside loops', 'limit of 1.'],
+      ),
+      lint(
+        second,
+        'await g(i)'.length,
+        messageContainsAll: ['f has 2 awaits inside loops', 'limit of 1.'],
+      ),
     ]);
   }
 
@@ -154,7 +178,7 @@ Future<void> f() async {
 }
 ''';
     await assertDiagnostics(source, [
-      lint(source.indexOf('f() async'), 'f'.length),
+      lint(source.indexOf('await g(1)'), 'await g(1)'.length),
     ]);
   }
 
@@ -174,7 +198,7 @@ Future<void> f() async {
 }
 ''';
     await assertDiagnostics(source, [
-      lint(source.indexOf('f() async'), 'f'.length),
+      lint(source.indexOf('await g(1)'), 'await g(1)'.length),
     ]);
   }
 
@@ -192,9 +216,79 @@ Future<void> f() async {
   print(ys);
 }
 ''';
+    // The collection-for itself is the loop; the occurrence is the
+    // AwaitExpression inside it.
     await assertDiagnostics(source, [
-      lint(source.indexOf('f() async'), 'f'.length),
+      lint(source.indexOf('await g(i)'), 'await g(i)'.length),
     ]);
+  }
+
+  // `for await` regressions (T8-B1 await-for fix): the loop's implicit
+  // await is its `awaitKeyword` token — no AwaitExpression node exists —
+  // so the LOOP NODE carries the occurrence. It counts only when an
+  // outer loop encloses it; its lint is anchored at the whole
+  // `await for ... { ... }` statement span.
+
+  void test_for_await_inside_loop_fires_at_statement_span() async {
+    _useLimit(0);
+    final source = '''
+import 'dart:async';
+
+Stream<int> gen() async* {
+  yield 1;
+}
+
+Future<void> f() async {
+  for (final _ in [1]) {
+    await for (final x in gen()) {
+      print(x);
+    }
+  }
+}
+''';
+    // The occurrence is the whole `await for ... { ... }` statement: the
+    // loop node (not an inner expression) carries the implicit await.
+    final awaitFor = 'await for (final x in gen()) {\n      print(x);\n    }';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf(awaitFor),
+        awaitFor.length,
+        messageContainsAll: ['f has 1 awaits inside loops', 'limit of 0.'],
+      ),
+    ]);
+  }
+
+  void test_top_level_for_await_statement_is_clean() async {
+    _useLimit(0);
+    await assertNoDiagnostics('''
+import 'dart:async';
+
+Stream<int> gen() async* {
+  yield 1;
+}
+
+Future<void> f() async {
+  await for (final x in gen()) {
+    print(x);
+  }
+}
+''');
+  }
+
+  void test_top_level_for_await_element_is_clean() async {
+    _useLimit(0);
+    await assertNoDiagnostics('''
+import 'dart:async';
+
+Stream<int> gen() async* {
+  yield 1;
+}
+
+Future<void> f() async {
+  final ys = [await for (final x in gen()) x];
+  print(ys);
+}
+''');
   }
 
   // A closure inside the loop is a boundary: the closure's awaits run
@@ -239,17 +333,27 @@ final handler = () async {
   }
 };
 ''';
+    // The closure's entity label is `closure at line N`, N the one-based
+    // line of the closure literal's first character. DERIVED from the
+    // fixture text (line numbers are newline-style immune).
+    final closureLine = source
+        .substring(0, source.indexOf('() async'))
+        .split('\n')
+        .length;
     await assertDiagnostics(source, [
       lint(
-        source.indexOf('() async'),
-        '() async {\n  for (final i in xs) {\n    await g(i);\n  }\n}'.length,
+        source.indexOf('await g(i)'),
+        'await g(i)'.length,
+        messageContainsAll: [
+          'closure at line $closureLine has 1 awaits inside loops',
+        ],
       ),
     ]);
   }
 
   // Local functions measure on their own: the inner function's loop-await
-  // fires at the inner name; the enclosing function stays quiet (its walk
-  // skips the local function's subtree — no double counting).
+  // fires naming the inner function; the enclosing function stays quiet
+  // (its walk skips the local function's subtree — no double counting).
 
   void test_local_function_measured_on_its_own() async {
     _useLimit(0);
@@ -270,11 +374,15 @@ Future<void> f() async {
 }
 ''';
     await assertDiagnostics(source, [
-      lint(source.indexOf('inner() async'), 'inner'.length),
+      lint(
+        source.indexOf('await g(i)'),
+        'await g(i)'.length,
+        messageContainsAll: ['inner has 1 awaits inside loops'],
+      ),
     ]);
   }
 
-  // Methods are measured at their name token.
+  // Methods measure on their own; the lint names the method.
 
   void test_method_with_await_in_loop_fires() async {
     _useLimit(0);
@@ -294,7 +402,11 @@ class K {
 }
 ''';
     await assertDiagnostics(source, [
-      lint(source.indexOf('m() async'), 'm'.length),
+      lint(
+        source.indexOf('await g(i)'),
+        'await g(i)'.length,
+        messageContainsAll: ['m has 1 awaits inside loops'],
+      ),
     ]);
   }
 

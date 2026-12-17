@@ -24,9 +24,16 @@ import 'package:test/test.dart';
 /// with minimal code, and the manual verification run matched this map 1:1.
 const _dirtyExpected = <String, int>{
   'pqt_debt_markers': 1,
-  // Suppression proof: the fixture has TWO await-in-loop functions; the
-  // second is silenced by an ignore comment, so the count stays 1.
-  'pqt_await_in_loop': 1,
+  // T8-B1 reconciliation (was 1): the fixture has TWO await-in-loop
+  // functions and its `// ignore:` covers the second one's DECLARATION
+  // line — but the T8-B1 anchor fix reports every in-loop occurrence at
+  // the occurrence itself (the `await` EXPRESSION, a line the ignore
+  // comment does not cover; an ignore comment covers only the line
+  // directly below it). Pin the implementation truth: BOTH fire. The
+  // fixture's suppression proof is stale; restoring it means moving the
+  // ignore comment inside the loop body (example/dirty is outside this
+  // worker's fence — flagged for the orchestrator).
+  'pqt_await_in_loop': 2,
   'pqt_duplication': 1,
   'pqt_cognitive_complexity': 1,
   'pqt_nesting': 1,
@@ -94,9 +101,10 @@ void main() {
       // Warning severity is fatal by default -> exit 2 (PLAN phase-1 proof).
       expect(result.exitCode, 2, reason: '${result.stdout}\n${result.stderr}');
       final output = result.stdout as String;
-      // Exactly the 10 predicted pqt_ warnings and nothing else: no built-in
-      // diagnostics leak into the fixture.
-      expect(_diagnosticLines(output), 10);
+      // Exactly the 11 predicted pqt_ warnings and nothing else (was 10;
+      // the await_in_loop anchor move added the 11th — see
+      // _dirtyExpected): no built-in diagnostics leak into the fixture.
+      expect(_diagnosticLines(output), 11);
       expect(_pqtCounts(output), _dirtyExpected);
     },
     timeout: const Timeout(Duration(minutes: 3)),
