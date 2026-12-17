@@ -23,11 +23,26 @@ import 'package:analyzer/source/source_range.dart';
 
 /// Halstead volume `V = N * log2(n)` of [declaration]'s token stream.
 ///
-/// N counts every token occurrence (comments and synthetic tokens excluded,
-/// nested named declarations excluded); n counts distinct operand lexemes +
-/// distinct operator lexemes. Operands are identifiers, literals (int,
-/// double, hexadecimal, string) and the `true`/`false`/`null` keywords;
-/// every other token is an operator. V is 0 when n = 0.
+/// N counts every token occurrence (comments and synthetic tokens
+/// excluded, nested named declarations excluded).
+///
+/// n counts distinct operand lexemes + distinct operator lexemes, where:
+///
+/// * OPERANDS are identifiers, literals (int, double, hexadecimal,
+///   string) and the `true`/`false`/`null` keywords.
+/// * OPERATORS are TRUE operators only — the explicit set in
+///   [_operatorTypes]: arithmetic, relational, equality, logical,
+///   bitwise, shift, assignment and compound-assignment operators, `!`,
+///   `++`/`--`, `?`, `??`/`??=`, `?.`, `is`/`as`, `[]=` (adjudicated as
+///   an assignment operator), cascade `..`/`?..` and spread `...`/`...?`.
+/// * EVERYTHING ELSE counts toward N only — neither operand nor operator:
+///   punctuation/delimiters (`(`, `)`, `[`, `]`, `{`, `}`, `,`, `;`, `:`,
+///   `.`, `@`, `#`, backtick, backslash), `=>`, `[]` indexing,
+///   string-interpolation markers, and non-operator keywords (`final`,
+///   `var`, `return`, `this`, `super`, `if`, ...). This keeps the
+///   unskippable syntax bloat out of n.
+///
+/// V is 0 when n = 0.
 double halsteadVolume(AstNode declaration) {
   // Nested named declarations keep their tokens out of this stream.
   final excluded = _nestedDeclarationRanges(declaration);
@@ -50,9 +65,11 @@ double halsteadVolume(AstNode declaration) {
     length += 1;
     if (_isOperand(token)) {
       operandLexemes.add(token.lexeme);
-    } else {
+    } else if (_isOperator(token)) {
       operatorLexemes.add(token.lexeme);
     }
+    // Neither operand nor operator (punctuation/delimiter or
+    // non-operator keyword): counts toward N only.
   }
 
   // n: distinct operand lexemes + distinct operator lexemes.
@@ -154,7 +171,8 @@ bool _isInside(
 }
 
 /// Operands: identifiers, literals, and the true/false/null keywords.
-/// Everything else is an operator.
+/// Everything else is an operator, N-only punctuation, or a non-operator
+/// keyword (see [_isOperator] and [halsteadVolume]).
 bool _isOperand(
   /// The token classified as operand or operator.
   Token token,
@@ -172,6 +190,81 @@ bool _isOperand(
       type == Keyword.FALSE ||
       type == Keyword.NULL;
 }
+
+/// The token types counted as OPERATORS for halstead volume: true
+/// operators only (the exact definition lives in [halsteadVolume]).
+/// Punctuation/delimiters (`(`, `)`, `[`, `]`, `{`, `}`, `,`, `;`, `:`,
+/// `.`, `@`, `#`), `=>`, `[]` indexing, string-interpolation markers and
+/// non-operator keywords are deliberately absent — they count toward N
+/// only. `[]=` (INDEX_EQ) IS included: it is an assignment operator.
+const Set<TokenType> _operatorTypes = <TokenType>{
+  // Arithmetic and their compound assignments.
+  TokenType.PLUS,
+  TokenType.PLUS_EQ,
+  TokenType.MINUS,
+  TokenType.MINUS_EQ,
+  TokenType.STAR,
+  TokenType.STAR_EQ,
+  TokenType.SLASH,
+  TokenType.SLASH_EQ,
+  TokenType.PERCENT,
+  TokenType.PERCENT_EQ,
+  TokenType.TILDE_SLASH,
+  TokenType.TILDE_SLASH_EQ,
+  // Relational and equality.
+  TokenType.GT,
+  TokenType.GT_EQ,
+  TokenType.LT,
+  TokenType.LT_EQ,
+  TokenType.EQ_EQ,
+  TokenType.EQ_EQ_EQ,
+  TokenType.BANG_EQ,
+  TokenType.BANG_EQ_EQ,
+  // Logical, bitwise and shift (TILDE is bitwise complement).
+  TokenType.AMPERSAND,
+  TokenType.AMPERSAND_EQ,
+  TokenType.AMPERSAND_AMPERSAND,
+  TokenType.AMPERSAND_AMPERSAND_EQ,
+  TokenType.BAR,
+  TokenType.BAR_EQ,
+  TokenType.BAR_BAR,
+  TokenType.BAR_BAR_EQ,
+  TokenType.CARET,
+  TokenType.CARET_EQ,
+  TokenType.TILDE,
+  TokenType.LT_LT,
+  TokenType.LT_LT_EQ,
+  TokenType.GT_GT,
+  TokenType.GT_GT_EQ,
+  TokenType.GT_GT_GT,
+  TokenType.GT_GT_GT_EQ,
+  // Assignment.
+  TokenType.EQ,
+  TokenType.INDEX_EQ,
+  // Prefix/postfix and conditional/null-aware operators.
+  TokenType.BANG,
+  TokenType.PLUS_PLUS,
+  TokenType.MINUS_MINUS,
+  TokenType.QUESTION,
+  TokenType.QUESTION_PERIOD,
+  TokenType.QUESTION_QUESTION,
+  TokenType.QUESTION_QUESTION_EQ,
+  // Type-test keywords (Keyword extends TokenType).
+  Keyword.IS,
+  Keyword.AS,
+  // Cascade and spread.
+  TokenType.PERIOD_PERIOD,
+  TokenType.QUESTION_PERIOD_PERIOD,
+  TokenType.PERIOD_PERIOD_PERIOD,
+  TokenType.PERIOD_PERIOD_PERIOD_QUESTION,
+};
+
+/// Whether [token] counts as an OPERATOR for halstead volume: membership
+/// in the explicit [_operatorTypes] set, nothing else.
+bool _isOperator(
+  /// The token tested for operator membership.
+  Token token,
+) => _operatorTypes.contains(token.type);
 
 /// Counts McCabe cyclomatic complexity over one body's subtree.
 class _CyclomaticCounter {

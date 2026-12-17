@@ -49,14 +49,16 @@ class HalsteadVolumeRuleTest extends AnalysisRuleTest {
   //
   // Tokens (comments excluded, none here): int, add, (, int, a, ',', int,
   // b, ), '{', return, a, +, b, ';', '}' -> N = 16.
-  // Operands (identifiers + literals): add, a, b, a, b -> N2 = 5,
-  // distinct {add, a, b} = 3. Operators: the other 11 tokens, distinct
-  // {int, '(', ',', ')', '{', return, +, ';', '}'} = 9. n = 3 + 9 = 12.
-  // V = N * log2(n) = 16 * log2(12) ~= 57.36.
+  // Operands (identifiers + literals): int, add, int, a, int, b, a, b ->
+  // N2 = 8, distinct {int, add, a, b} = 4. Operators (TRUE operators
+  // only): + -> N1 = 1, distinct {'+'} = 1. Everything else -- '(', ',',
+  // ')', '{', return, ';', '}' -- counts toward N only.
+  // n = 4 + 1 = 5.
+  // V = N * log2(n) = 16 * log2(5) ~= 37.15.
   // ---------------------------------------------------------------------
 
-  void test_sixteen_tokens_twelve_distinct_violates_at_limit_57() async {
-    _useLimit(57);
+  void test_sixteen_tokens_five_distinct_violates_at_limit_37() async {
+    _useLimit(37);
     final source = '''
 int add(int a, int b) {
   return a + b;
@@ -67,8 +69,8 @@ int add(int a, int b) {
     ]);
   }
 
-  void test_same_function_is_clean_at_limit_58() async {
-    _useLimit(58);
+  void test_same_function_is_clean_at_limit_38() async {
+    _useLimit(38);
     await assertNoDiagnostics('''
 int add(int a, int b) {
   return a + b;
@@ -84,7 +86,7 @@ int add(int a, int b) {
   // ---------------------------------------------------------------------
 
   void test_documented_function_measures_same_volume() async {
-    _useLimit(57);
+    _useLimit(37);
     final source = '''
 /// Adds two numbers.
 ///
@@ -94,37 +96,49 @@ int add(int a, int b) {
 }
 ''';
     // Doc-comment tokens are excluded: identical volume to the
-    // undocumented fixture (N=16, n=12, V ~= 57.36 > 57).
+    // undocumented fixture (N=16, n=5, V ~= 37.15 > 37).
     await assertDiagnostics(source, [
       lint(source.indexOf('add(int'), 'add'.length),
     ]);
   }
 
   // ---------------------------------------------------------------------
-  // An empty body still has a signature; distinct tokens n >= 1 always
-  // (guard against log2(0)).
-  //
-  //   void noop() {}
-  //
-  // Tokens: void, noop, (, ), '{', '}' -> N = 6, all distinct -> n = 6.
-  // V = 6 * log2(6) ~= 15.51.
+  // Zero-volume floor: under the true-operator classification
+  // `void noop() {}` has exactly ONE distinct lexeme (`noop`; `void` is
+  // a keyword and '(' / ')' / '{' / '}' are not operators) -> n = 1 ->
+  // V = 6 * log2(1) = 0, so the gate can never fire on it. Every
+  // declaration with n >= 2 has V >= 2 (N >= n and log2(n) >= 1), so a
+  // limit of 1 pins exactly that floor.
   // ---------------------------------------------------------------------
 
-  void test_empty_body_violates_at_limit_15() async {
+  void test_empty_body_has_zero_volume() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+void noop() {}
+''');
+  }
+
+  // ---------------------------------------------------------------------
+  // The signature still counts once a body adds lexemes:
+  //
+  //   void noop() { sink(1); }
+  //
+  // Tokens: void, noop, '(', ')', '{', sink, '(', 1, ')', ';', '}' ->
+  // N = 11. Operands {noop, sink, 1} = 3 distinct; no true operators.
+  // n = 3. V = 11 * log2(3) ~= 17.43 > 15. (`void sink(int x) {}`
+  // keeps the fixture analyzer-clean; its own V = 8 * log2(3) ~= 12.68
+  // stays clean at 15.)
+  // ---------------------------------------------------------------------
+
+  void test_minimal_body_violates_at_limit_15() async {
     _useLimit(15);
     final source = '''
-void noop() {}
+void noop() { sink(1); }
+void sink(int x) {}
 ''';
     await assertDiagnostics(source, [
       lint(source.indexOf('noop'), 'noop'.length),
     ]);
-  }
-
-  void test_empty_body_is_clean_at_limit_16() async {
-    _useLimit(16);
-    await assertNoDiagnostics('''
-void noop() {}
-''');
   }
 
   // ---------------------------------------------------------------------
@@ -135,8 +149,9 @@ void noop() {}
   void test_comments_are_excluded() async {
     _useLimit(30);
     // Excluding comments: int, noop, (, ), '{', return, 1, ';', '}'
-    // -> N = 9, distinct: {noop, 1} + {int, '(', ')', '{', return, ';',
-    // '}'} = 2 + 7 = 9. V = 9 * log2(9) ~= 28.53 <= 30.
+    // -> N = 9. Operands {int, noop, 1} = 3 distinct; `return` is a
+    // keyword (N only); no true operators -> n = 3.
+    // V = 9 * log2(3) ~= 14.26 <= 30.
     await assertNoDiagnostics('''
 int noop() {
   // a plain line comment with several words
@@ -151,11 +166,12 @@ int noop() {
   // Scoping: nested named functions are measured on their own; their
   // tokens stay out of the enclosing function's stream.
   //
-  // Outer: void, outerFn, (, ), '{', innerFn, (, ), ';', '}' -> N = 10;
-  // operands {outerFn, innerFn} = 2; operators {void, '(', ')', '{',
-  // ';', '}'} = 6; n = 8; V = 10 * 3 = 30 <= 95.
-  // Inner: 56 tokens, 12 distinct operands, 8 distinct operators
-  // (n = 20); V = 56 * log2(20) ~= 242.03 > 95.
+  // Outer: void, outerFn, '(', ')', '{', innerFn, '(', ')', ';', '}' ->
+  // N = 10; operands {outerFn, innerFn} = 2; no true operators; n = 2;
+  // V = 10 * 1 = 10 <= 95.
+  // Inner: 56 tokens; operands {innerFn, int, a, b, c, d, e, sink, 1, 2,
+  // 3, 4, 5} = 13 distinct; operator '=' = 1 distinct; n = 14;
+  // V = 56 * log2(14) ~= 213.21 > 95.
   // ---------------------------------------------------------------------
 
   void test_nested_named_functions_are_measured_independently() async {
@@ -190,14 +206,16 @@ void sink(int x) {}
   // ---------------------------------------------------------------------
 
   void test_methods_and_constructors_are_measured() async {
-    _useLimit(25);
-    // Constructor: Epsilon, (, ), '{', sink, (, 1, ), ';', '}' -> N = 10,
-    // distinct {Epsilon, sink, 1} + {'(', ')', '{', ';', '}'} = 8, V = 30.
-    // Method: 10 tokens, distinct {zeta, sink, 2} + {void, '(', ')', '{',
-    // ';', '}'} = 9, V ~= 31.70. Both exceed 25.
-    // Top-level sink: void, sink, (, int, x, ), '{', '}' -> N = 8,
-    // distinct {sink, x} + {void, '(', int, ')', '{', '}'} = 8,
-    // V = 8 * 3 = 24 <= 25 (stays clean).
+    _useLimit(14);
+    // Constructor: Epsilon, '(', ')', '{', sink, '(', 1, ')', ';', '}'
+    // -> N = 10, operands {Epsilon, sink, 1} = 3 distinct, no true
+    // operators -> n = 3, V = 10 * log2(3) ~= 15.85.
+    // Method: void, zeta, '(', ')', '{', sink, '(', 2, ')', ';', '}'
+    // -> N = 11, operands {zeta, sink, 2} = 3 -> n = 3,
+    // V = 11 * log2(3) ~= 17.43. Both exceed 14.
+    // Top-level sink: void, sink, '(', int, x, ')', '{', '}' -> N = 8,
+    // operands {sink, int, x} = 3 -> n = 3, V = 8 * log2(3) ~= 12.68
+    // <= 14 (stays clean).
     final source = '''
 class Epsilon {
   Epsilon() {
@@ -243,7 +261,8 @@ void sink(int x) {}
     _useLimit(3);
     final closure = '() => 1 + 2';
     final source = 'final handler = $closure;\n';
-    // 6 tokens, all distinct: V = 6 * log2(6) ~= 15.51 > 3.
+    // 6 tokens ('(', ')', '=>', 1, '+', 2): operands {1, 2} = 2,
+    // operator '+' = 1 -> n = 3; V = 6 * log2(3) ~= 9.51 > 3.
     await assertDiagnostics(source, [
       lint(source.indexOf(closure), closure.length),
     ]);
