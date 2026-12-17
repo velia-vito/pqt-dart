@@ -5,6 +5,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/error/error.dart';
+import 'package:path/path.dart' as p;
 
 import '../config.dart';
 import '../pqt_config_access.dart';
@@ -29,7 +30,7 @@ class SlocRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_sloc',
-    'File has {0} lines of code, exceeding the limit of {1}.',
+    '{0} has {1} lines of code, exceeding the limit of {2}.',
     correctionMessage: 'Split the file into smaller units.',
     severity: DiagnosticSeverity.WARNING,
   );
@@ -62,7 +63,7 @@ class SlocRule extends AnalysisRule {
       return;
     }
     final limit = config.limit('sloc')!;
-    registry.addCompilationUnit(this, _Visitor(this, limit));
+    registry.addCompilationUnit(this, _Visitor(this, limit, context));
   }
 }
 
@@ -75,6 +76,10 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// The maximum number of code lines allowed per file.
   final int limit;
 
+  /// The analysis context used to name the analyzed file in the
+  /// diagnostic.
+  final RuleContext context;
+
   /// Binds the owning rule and the limit this visitor checks against.
   _Visitor(
     /// The rule that reports the violation when the limit is exceeded.
@@ -82,6 +87,9 @@ class _Visitor extends SimpleAstVisitor<void> {
 
     /// The maximum number of code lines allowed per file.
     this.limit,
+
+    /// The analysis context used to name the analyzed file.
+    this.context,
   );
 
   /// Reports the unit at its first code token when the number of lines
@@ -109,7 +117,21 @@ class _Visitor extends SimpleAstVisitor<void> {
       }
     }
     if (codeLines.length > limit && anchor != null) {
-      rule.reportAtToken(anchor, arguments: [codeLines.length, limit]);
+      rule.reportAtToken(
+        anchor,
+        arguments: [_fileNameFor(context), codeLines.length, limit],
+      );
     }
   }
+}
+
+/// The message name for the file being analyzed: the visited unit's
+/// basename (the path [fileInScope] scopes by), or `File` when no path
+/// is available.
+String _fileNameFor(
+  /// The analysis context locating the visited unit.
+  RuleContext context,
+) {
+  final path = context.currentUnit?.file.path ?? context.definingUnit.file.path;
+  return path.isEmpty ? 'File' : p.basename(path);
 }

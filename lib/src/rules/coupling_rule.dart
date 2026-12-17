@@ -39,8 +39,8 @@ class CouplingRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_coupling',
-    'Declaration is coupled to {0} distinct other class-like elements, '
-        'exceeding the limit of {1}.',
+    '{0} is coupled to {1} distinct other class-like elements, '
+        'exceeding the limit of {2}.',
     correctionMessage:
         'Reduce the number of distinct types the declaration depends on.',
     severity: DiagnosticSeverity.WARNING,
@@ -142,11 +142,12 @@ class _Visitor extends SimpleAstVisitor<void> {
     _collect(node, node, ownElement, references);
     if (references.length <= limit) return;
     final name = _nameToken(node);
+    final label = _declarationLabel(node, ownElement);
     if (name != null && !name.isSynthetic) {
-      rule.reportAtToken(name, arguments: [references.length, limit]);
+      rule.reportAtToken(name, arguments: [label, references.length, limit]);
     } else {
       // Anonymous extensions have no name token.
-      rule.reportAtNode(node, arguments: [references.length, limit]);
+      rule.reportAtNode(node, arguments: [label, references.length, limit]);
     }
   }
 
@@ -243,4 +244,25 @@ class _Visitor extends SimpleAstVisitor<void> {
       _ => null,
     };
   }
+}
+
+/// The name shown for [node] in the diagnostic: the resolved element's
+/// name when it has one, else the declaration's name token, else a
+/// positional label — anonymous extensions have no name to show.
+String _declarationLabel(
+  /// The class-like declaration being named.
+  AnnotatedNode node,
+
+  /// The declaration's resolved element, or `null` when unresolved.
+  Element? ownElement,
+) {
+  final elementName = ownElement?.name;
+  if (elementName != null && elementName.isNotEmpty) return elementName;
+  final name = _Visitor._nameToken(node);
+  if (name != null && !name.isSynthetic) return name.lexeme;
+  // Only an anonymous extension reaches here. `lineInfo` lives on the
+  // enclosing compilation unit, so resolve it through the parent chain.
+  final unit = node.thisOrAncestorOfType<CompilationUnit>();
+  final line = unit?.lineInfo.getLocation(node.offset).lineNumber;
+  return line == null ? 'extension' : 'extension at line $line';
 }

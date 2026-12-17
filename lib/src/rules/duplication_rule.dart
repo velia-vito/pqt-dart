@@ -2,9 +2,12 @@ import 'package:analyzer/analysis_rule/analysis_rule.dart';
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/error/error.dart';
+import 'package:analyzer/source/line_info.dart';
 import 'package:analyzer/source/source_range.dart';
+import 'package:path/path.dart' as p;
 
 import '../config.dart';
 import '../pqt_config_access.dart';
@@ -32,6 +35,10 @@ import '../support/fingerprint.dart';
 ///   when any window covering it is a clone.
 /// * The share = duplicated tokens / total tokens * 100; reported once
 ///   per file at the first duplicated token.
+/// * The report names the analyzed file and groups the duplicated
+///   regions by the functions containing them (`top level` for tokens
+///   outside any function), listing at most five regions — an inline
+///   editor diagnostic must stay readable.
 ///
 /// Interpretation note: "global duplicated-token share" (PLAN §2) is read
 /// as the FILE's share of tokens whose clones are matched GLOBALLY (across
@@ -46,7 +53,7 @@ class DuplicationRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_duplication',
-    'File has {0}% duplicated tokens, exceeding the limit of {1}%.',
+    '{0} has {1}% duplicated tokens (limit {2}%). Duplicated regions: {3}',
     correctionMessage:
         'Extract the duplicated token sequences into a shared function, '
         'constant, or widget.',
@@ -158,7 +165,10 @@ class _Visitor extends SimpleAstVisitor<void> {
 
   /// Gates this file: hashes its token windows, marks the tokens covered
   /// by a clone window, and reports once when the duplicated-token share
-  /// exceeds [limitPercent].
+  /// exceeds [limitPercent]. The report names the file and groups the
+  /// duplicated regions by their enclosing functions; the share, the
+  /// anchor and the firing condition are the measurement above,
+  /// untouched.
   @override
   void visitCompilationUnit(
     /// The file being analyzed.
@@ -230,7 +240,288 @@ class _Visitor extends SimpleAstVisitor<void> {
     if (percent <= limitPercent) return;
     rule.reportAtSourceRange(
       SourceRange(firstOffset, firstLength),
-      arguments: [percent.toStringAsFixed(1), limitPercent.toString()],
+      arguments: [
+        _fileNameFor(context),
+        percent.toStringAsFixed(1),
+        limitPercent.toString(),
+        _duplicatedRegions(node, tokens, cover),
+      ],
     );
   }
+}
+
+/// The message name for the file being analyzed: the visited unit's
+/// basename (the path [fileInScope] scopes by), or `File` when no path
+/// is available.
+String _fileNameFor(
+  /// The analysis context locating the visited unit.
+  RuleContext context,
+) {
+  final path = context.currentUnit?.file.path ?? context.definingUnit.file.path;
+  return path.isEmpty ? 'File' : p.basename(path);
+}
+
+/// The maximum number of duplicated regions listed in the message.
+///
+/// Rationale: the message is an inline editor diagnostic — an unbounded
+/// region list is unreadable on heavily duplicated files, and the five
+/// earliest regions (by first duplicated line) are where the extraction
+/// work starts; the remaining regions are counted (` (+n more)`), not
+/// listed.
+const int _regionCap = 5;
+
+/// One function-like declaration's source span, used to attribute
+/// duplicated tokens to the function that contains them.
+class _FunctionSpan {
+  /// The message label of the declaration: its name, or a positional
+  /// label when it has none (e.g. an unnamed constructor).
+  final String label;
+
+  /// The offset of the declaration's first token.
+  final int start;
+
+  /// The offset just past the declaration's last token.
+  final int end;
+
+  /// Creates a span record.
+  _FunctionSpan(
+    /// The message label of the declaration (see [label]).
+    this.label,
+
+    /// The offset of the declaration's first token (see [start]).
+    this.start,
+
+    /// The offset just past the declaration's last token (see [end]).
+    this.end,
+  );
+}
+
+/// Renders the file's duplicated tokens as a readable region list: one
+/// `label (lines a-b)` entry per function-like declaration containing
+/// duplicated tokens (a/b = the first/last duplicated line inside it),
+/// plus a `top level` entry for duplicated tokens outside any function.
+/// Entries are ordered by their first duplicated line; at most
+/// [_regionCap] are listed, the rest counted.
+String _duplicatedRegions(
+  /// The unit whose declarations own the regions.
+  CompilationUnit node,
+
+  /// The file's tokens, in source order.
+  List<SourceToken> tokens,
+
+  /// The clone-coverage difference array over [tokens] (a positive
+  /// running sum marks a duplicated token).
+  List<int> cover,
+) {
+  final lineInfo = node.lineInfo;
+  final spans = _functionSpans(node, lineInfo);
+  final entries = _attributeRegions(spans, tokens, cover, lineInfo);
+  entries.sort((
+    /// The first region entry being ordered.
+    (String, int, int) a,
+
+    /// The second region entry being ordered.
+    (String, int, int) b,
+  ) {
+    final byFirstLine = a.$2.compareTo(b.$2);
+    return byFirstLine != 0 ? byFirstLine : a.$3.compareTo(b.$3);
+  });
+  final listed = entries.take(_regionCap).map(_formatRegion).join(', ');
+  final overflow = entries.length - _regionCap;
+  return overflow > 0 ? '$listed (+$overflow more)' : listed;
+}
+
+/// Collects the source spans of every function, method and constructor
+/// declaration in [node]'s subtree, sorted by ascending start offset.
+///
+/// Nested local functions are collected as their own spans: the span
+/// family is laminar (a nested declaration is fully contained in its
+/// enclosing ones), which is what makes the innermost-containment
+/// lookup in [_innermostSpanIndex] exact.
+List<_FunctionSpan> _functionSpans(
+  /// The unit whose declarations are collected.
+  CompilationUnit node,
+
+  /// Position source for the positional fallback labels.
+  LineInfo lineInfo,
+) {
+  final spans = <_FunctionSpan>[];
+
+  /// Recursively records [current]'s span when it is function-like,
+  /// then walks its subtree.
+  void collect(
+    /// The node whose subtree is walked.
+    AstNode current,
+  ) {
+    final label = _functionLabel(current, lineInfo);
+    if (label != null) {
+      spans.add(_FunctionSpan(label, current.offset, current.end));
+    }
+    for (final child in current.childEntities.whereType<AstNode>()) {
+      collect(child);
+    }
+  }
+
+  collect(node);
+  spans.sort(
+    (
+      /// The earlier span being ordered.
+      _FunctionSpan a,
+
+      /// The later span being ordered.
+      _FunctionSpan b,
+    ) => a.start.compareTo(b.start),
+  );
+  return spans;
+}
+
+/// The message label for [node] when it is a function, method or
+/// constructor declaration: the declaration's name, or — when it has
+/// no non-synthetic name (in practice: an unnamed constructor) — a
+/// positional label. `null` for every other node.
+String? _functionLabel(
+  /// The node to classify.
+  AstNode node,
+
+  /// Position source for the positional fallback label.
+  LineInfo lineInfo,
+) {
+  if (node is FunctionDeclaration) {
+    return _labelFor(node.name, 'function', node, lineInfo);
+  }
+  if (node is MethodDeclaration) {
+    return _labelFor(node.name, 'method', node, lineInfo);
+  }
+  if (node is ConstructorDeclaration) {
+    return _labelFor(node.name, 'constructor', node, lineInfo);
+  }
+  return null;
+}
+
+/// Renders one function-like declaration's label: its [name] when the
+/// token is real (non-synthetic), else the positional `kind at line N`
+/// fallback anchored at [node]'s first line.
+String _labelFor(
+  /// The declaration's name token, or `null` for an unnamed
+  /// constructor.
+  Token? name,
+
+  /// The positional fallback's kind word (`function`, `method`,
+  /// `constructor`).
+  String kind,
+
+  /// The declaration whose first line anchors the positional label.
+  AstNode node,
+
+  /// Position source mapping offsets to line numbers.
+  LineInfo lineInfo,
+) {
+  if (name != null && !name.isSynthetic) return name.lexeme;
+  return '$kind at line ${lineInfo.getLocation(node.offset).lineNumber}';
+}
+
+/// Attributes every duplicated token to the innermost function span
+/// containing it and returns one `(label, first line, last line)` entry
+/// per owning span, plus a `top level` entry for tokens outside any
+/// span. Tokens arrive in source order, so the first line recorded for
+/// an owner is its minimum and the last its maximum.
+List<(String, int, int)> _attributeRegions(
+  /// The declaration spans, sorted by ascending start offset.
+  List<_FunctionSpan> spans,
+
+  /// The file's tokens, in source order.
+  List<SourceToken> tokens,
+
+  /// The clone-coverage difference array over [tokens].
+  List<int> cover,
+
+  /// Position source mapping token offsets to line numbers.
+  LineInfo lineInfo,
+) {
+  /// Owner key -> (first, last) duplicated line; the -1 key is the
+  /// top-level bucket (tokens outside every span).
+  final ownerLines = <int, (int, int)>{};
+  var running = 0;
+  for (var i = 0; i < tokens.length; i++) {
+    running += cover[i];
+    if (running <= 0) continue;
+    final offset = tokens[i].offset;
+    _recordDuplicated(
+      ownerLines,
+      spans,
+      offset,
+      lineInfo.getLocation(offset).lineNumber,
+    );
+  }
+  return [
+    for (final entry in ownerLines.entries)
+      entry.key < 0
+          ? ('top level', entry.value.$1, entry.value.$2)
+          : (spans[entry.key].label, entry.value.$1, entry.value.$2),
+  ];
+}
+
+/// Records one duplicated token's line under its owner in [ownerLines]:
+/// the innermost span containing [offset], or the -1 top-level bucket.
+/// Tokens arrive in source order, so the first line stored for an owner
+/// is its minimum and the last its maximum.
+void _recordDuplicated(
+  /// The owner-key -> (first, last) line accumulator (-1 = top level).
+  Map<int, (int, int)> ownerLines,
+
+  /// The declaration spans, sorted by ascending start offset.
+  List<_FunctionSpan> spans,
+
+  /// The duplicated token's offset.
+  int offset,
+
+  /// The duplicated token's line number.
+  int line,
+) {
+  final owner = _innermostSpanIndex(spans, offset);
+  final existing = ownerLines[owner];
+  ownerLines[owner] = (existing?.$1 ?? line, line);
+}
+
+/// The index into [spans] (sorted by ascending start) of the innermost
+/// span containing [offset], or -1 when no span contains it.
+///
+/// The spans form a laminar family, so among the spans containing
+/// [offset] the one with the greatest start is the innermost; the
+/// backward scan from the last span starting at or before [offset]
+/// finds it (spans that ended before [offset] are skipped).
+int _innermostSpanIndex(
+  /// The declaration spans, sorted by ascending start offset.
+  List<_FunctionSpan> spans,
+
+  /// The token offset to attribute.
+  int offset,
+) {
+  var lo = 0;
+  var hi = spans.length - 1;
+  var candidate = -1;
+  while (lo <= hi) {
+    final mid = lo + (hi - lo) ~/ 2;
+    if (spans[mid].start <= offset) {
+      candidate = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  for (var i = candidate; i >= 0; i--) {
+    if (offset < spans[i].end) return i;
+  }
+  return -1;
+}
+
+/// Renders one region entry as `label (lines a-b)`, or `label (line a)`
+/// when the region spans a single line.
+String _formatRegion(
+  /// One region: (label, first duplicated line, last duplicated line).
+  (String, int, int) entry,
+) {
+  final (String label, int first, int last) = entry;
+  final span = first == last ? 'line $first' : 'lines $first-$last';
+  return '$label ($span)';
 }

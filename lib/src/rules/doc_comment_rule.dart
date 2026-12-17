@@ -525,7 +525,11 @@ class _Visitor extends SimpleAstVisitor<void> {
     };
   }
 
-  /// Reports [reason] at the node's name token, or at its annotated position.
+  /// Reports [reason] at the node's name token, or at its annotated
+  /// position. The message names the declaration when its name is
+  /// known, so the diagnostic is self-contained without locating it:
+  /// "Doc comment violation: '_foo': a private declaration has no doc
+  /// comment".
   void _report(
     /// The declaration being reported.
     AnnotatedNode node,
@@ -533,19 +537,22 @@ class _Visitor extends SimpleAstVisitor<void> {
     /// Lowercase reason text passed to the lint.
     String reason,
   ) {
+    final Token? name = _nameToken(node);
+    final String message = (name != null && !name.isSynthetic)
+        ? "'${name.lexeme}': $reason"
+        : reason;
     // Unnamed and named constructors both mark their name position with
     // `errorRange` (the class name, and the full `C.name` respectively).
     if (node is ConstructorDeclaration) {
-      rule.reportAtSourceRange(node.errorRange, arguments: [reason]);
+      rule.reportAtSourceRange(node.errorRange, arguments: [message]);
       return;
     }
-    final name = _nameToken(node);
     if (name != null && !name.isSynthetic) {
-      rule.reportAtToken(name, arguments: [reason]);
+      rule.reportAtToken(name, arguments: [message]);
     } else {
       // Extension types (and any other kind without a name token) report
       // at the declaration itself.
-      rule.reportAtNode(node, arguments: [reason]);
+      rule.reportAtNode(node, arguments: [message]);
     }
   }
 }
