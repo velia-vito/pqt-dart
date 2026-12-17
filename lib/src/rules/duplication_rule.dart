@@ -38,7 +38,9 @@ import '../support/fingerprint.dart';
 /// * The report names the analyzed file and groups the duplicated
 ///   regions by the functions containing them (`top level` for tokens
 ///   outside any function), listing at most five regions — an inline
-///   editor diagnostic must stay readable.
+///   editor diagnostic must stay readable. Cross-file regions name the
+///   counterpart files (`; also in other.dart`); in-file-only regions
+///   carry no suffix.
 ///
 /// Interpretation note: "global duplicated-token share" (PLAN §2) is read
 /// as the FILE's share of tokens whose clones are matched GLOBALLY (across
@@ -101,6 +103,7 @@ class DuplicationRule extends AnalysisRule {
       return;
     }
     final store = _store ?? _storeFor(context);
+    final rootPath = context.package?.root.path;
     registry.addCompilationUnit(
       this,
       _Visitor(
@@ -109,6 +112,10 @@ class DuplicationRule extends AnalysisRule {
         config.duplicationMinTokens,
         store,
         context,
+        // Scope predicate for the store load (T8 wiring): entries
+        // outside the project's current paths/exclude scope are dropped
+        // on load; the default (empty) config keeps every file.
+        (filePath) => isFileInScopePaths(filePath, rootPath, config),
       ),
     );
   }
@@ -144,6 +151,12 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// The analysis context used to locate source positions.
   final RuleContext context;
 
+  /// Scope predicate for the store load: consulted per loaded entry, an
+  /// entry outside the project's current `paths`/`exclude` scope is
+  /// dropped from memory AND disk (T8 wiring — see
+  /// [DuplicateStore.ensureLoaded]).
+  final InScopePredicate inScope;
+
   /// Creates the visitor for one file's analysis.
   _Visitor(
     /// The rule instance whose diagnostics are reported.
@@ -161,6 +174,9 @@ class _Visitor extends SimpleAstVisitor<void> {
 
     /// The analysis context used to locate source positions.
     this.context,
+
+    /// Scope predicate for the store load (see [inScope]).
+    this.inScope,
   );
 
   /// Gates this file: hashes its token windows, marks the tokens covered
@@ -176,8 +192,17 @@ class _Visitor extends SimpleAstVisitor<void> {
   ) {
     final tokens = extractTokens(node);
     final total = tokens.length;
-    // A clone of at least minTokens tokens cannot exist in a smaller file.
-    if (total < minTokens) return;
+    final DuplicateStore? store = this.store;
+    final String? path = context.currentUnit?.file.path;
+    // A clone of at least minTokens tokens cannot exist in a smaller
+    // file. Drop any stale fingerprint for it first (T8 wiring —
+    // [DuplicateStore.evictFile]): without eviction the old entry would
+    // keep counting toward cross-file matches after the file stopped
+    // being fingerprinted.
+    if (total < minTokens) {
+      if (store != null && path != null) store.evictFile(path);
+      return;
+    }
 
     final grams = computeGrams(tokens, minTokens);
     final ownCounts = <int, int>{};
@@ -188,29 +213,32 @@ class _Visitor extends SimpleAstVisitor<void> {
     // Record this file's fingerprint (tokens are already in hand from the
     // analyzer — no re-parse) and refresh the store BEFORE querying, so
     // the file's own grams are in the index: fileCount >= 2 then means
-    // "another file also has this gram".
-    final DuplicateStore? store = this.store;
-    if (store != null) {
-      final unit = context.currentUnit;
-      final path = unit?.file.path;
-      if (path != null) {
-        store.ensureLoaded(minTokens: minTokens, exceptPath: path);
-        store.recordFile(
-          path: path,
-          tokens: tokens,
-          minTokens: minTokens,
-          content: unit?.content,
-        );
-      }
+    // "another file also has this gram". The load applies the project's
+    // current scope (T8 wiring — [inScope]).
+    if (store != null && path != null) {
+      store.ensureLoaded(
+        minTokens: minTokens,
+        exceptPath: path,
+        inScope: inScope,
+      );
+      store.recordFile(
+        path: path,
+        tokens: tokens,
+        minTokens: minTokens,
+        content: context.currentUnit?.content,
+      );
     }
 
     // A window is a clone when another file has the same gram (cross-file)
-    // or the file repeats it (in-file copy-paste).
+    // or the file repeats it (in-file copy-paste). Cross-file windows are
+    // tracked separately: they alone name counterpart files in the
+    // region entries (see [_counterpartNames]).
     final duplicatedWindow = List<bool>.filled(grams.length, false);
+    final crossFileWindow = List<bool>.filled(grams.length, false);
     for (var i = 0; i < grams.length; i++) {
-      duplicatedWindow[i] =
-          (store?.fileCountFor(grams[i]) ?? 0) >= 2 ||
-          (ownCounts[grams[i]] ?? 0) >= 2;
+      final crossFile = (store?.fileCountFor(grams[i]) ?? 0) >= 2;
+      crossFileWindow[i] = crossFile;
+      duplicatedWindow[i] = crossFile || (ownCounts[grams[i]] ?? 0) >= 2;
     }
 
     // Propagate window flags to tokens: a token is duplicated when any
@@ -244,7 +272,15 @@ class _Visitor extends SimpleAstVisitor<void> {
         _fileNameFor(context),
         percent.toStringAsFixed(1),
         limitPercent.toString(),
-        _duplicatedRegions(node, tokens, cover),
+        _duplicatedRegions(
+          node,
+          tokens,
+          cover,
+          grams: grams,
+          crossFileWindow: crossFileWindow,
+          store: store,
+          ownPath: path,
+        ),
       ],
     );
   }
@@ -301,7 +337,10 @@ class _FunctionSpan {
 /// duplicated tokens (a/b = the first/last duplicated line inside it),
 /// plus a `top level` entry for duplicated tokens outside any function.
 /// Entries are ordered by their first duplicated line; at most
-/// [_regionCap] are listed, the rest counted.
+/// [_regionCap] are listed, the rest counted. Cross-file regions append
+/// `; also in <files>` — the counterpart file names of the region's
+/// k-gram windows (see [_counterpartNames]); in-file-only regions carry
+/// no suffix (their message form is unchanged).
 String _duplicatedRegions(
   /// The unit whose declarations own the regions.
   CompilationUnit node,
@@ -311,22 +350,49 @@ String _duplicatedRegions(
 
   /// The clone-coverage difference array over [tokens] (a positive
   /// running sum marks a duplicated token).
-  List<int> cover,
-) {
+  List<int> cover, {
+
+  /// The file's k-gram hashes, in source order (window i covers the
+  /// tokens starting at index i).
+  required List<int> grams,
+
+  /// Per-window cross-file flag (parallel to [grams]): true when another
+  /// recorded file also has the gram.
+  required List<bool> crossFileWindow,
+
+  /// The fingerprint store resolving counterpart names, or null
+  /// (in-file matching only — no region ever names a counterpart).
+  required DuplicateStore? store,
+
+  /// The analyzed file's own path, excluded from the counterpart names.
+  required String? ownPath,
+}) {
   final lineInfo = node.lineInfo;
   final spans = _functionSpans(node, lineInfo);
   final entries = _attributeRegions(spans, tokens, cover, lineInfo);
+  final counterparts = _counterpartNames(
+    spans,
+    tokens,
+    grams,
+    crossFileWindow,
+    store,
+    ownPath,
+  );
   entries.sort((
     /// The first region entry being ordered.
-    (String, int, int) a,
+    (int, String, int, int) a,
 
     /// The second region entry being ordered.
-    (String, int, int) b,
+    (int, String, int, int) b,
   ) {
-    final byFirstLine = a.$2.compareTo(b.$2);
-    return byFirstLine != 0 ? byFirstLine : a.$3.compareTo(b.$3);
+    final byFirstLine = a.$3.compareTo(b.$3);
+    return byFirstLine != 0 ? byFirstLine : a.$4.compareTo(b.$4);
   });
-  final listed = entries.take(_regionCap).map(_formatRegion).join(', ');
+  final rendered = <String>[];
+  for (final entry in entries.take(_regionCap)) {
+    rendered.add(_formatRegion(entry, counterparts));
+  }
+  final listed = rendered.join(', ');
   final overflow = entries.length - _regionCap;
   return overflow > 0 ? '$listed (+$overflow more)' : listed;
 }
@@ -421,11 +487,14 @@ String _labelFor(
 }
 
 /// Attributes every duplicated token to the innermost function span
-/// containing it and returns one `(label, first line, last line)` entry
-/// per owning span, plus a `top level` entry for tokens outside any
-/// span. Tokens arrive in source order, so the first line recorded for
-/// an owner is its minimum and the last its maximum.
-List<(String, int, int)> _attributeRegions(
+/// containing it and returns one `(owner, label, first line, last line)`
+/// entry per owning span — owner being the span's index in [spans], or
+/// -1 for the `top level` bucket — plus a `top level` entry for tokens
+/// outside any span. The owner key lets the region renderer match
+/// counterpart names back to their entry (labels can collide across
+/// same-named methods). Tokens arrive in source order, so the first
+/// line recorded for an owner is its minimum and the last its maximum.
+List<(int, String, int, int)> _attributeRegions(
   /// The declaration spans, sorted by ascending start offset.
   List<_FunctionSpan> spans,
 
@@ -456,8 +525,8 @@ List<(String, int, int)> _attributeRegions(
   return [
     for (final entry in ownerLines.entries)
       entry.key < 0
-          ? ('top level', entry.value.$1, entry.value.$2)
-          : (spans[entry.key].label, entry.value.$1, entry.value.$2),
+          ? (entry.key, 'top level', entry.value.$1, entry.value.$2)
+          : (entry.key, spans[entry.key].label, entry.value.$1, entry.value.$2),
   ];
 }
 
@@ -516,12 +585,111 @@ int _innermostSpanIndex(
 }
 
 /// Renders one region entry as `label (lines a-b)`, or `label (line a)`
-/// when the region spans a single line.
+/// when the region spans a single line; a cross-file region appends
+/// `; also in <names>` from [counterparts] (owner-keyed — see
+/// [_counterpartNames]); an entry without counterparts (in-file-only)
+/// keeps its plain form.
 String _formatRegion(
-  /// One region: (label, first duplicated line, last duplicated line).
-  (String, int, int) entry,
+  /// One region: (owner key, label, first duplicated line, last
+  /// duplicated line).
+  (int, String, int, int) entry,
+
+  /// Owner-keyed counterpart file names for cross-file regions.
+  Map<int, List<String>> counterparts,
 ) {
-  final (String label, int first, int last) = entry;
+  final (int owner, String label, int first, int last) = entry;
   final span = first == last ? 'line $first' : 'lines $first-$last';
-  return '$label ($span)';
+  final names = counterparts[owner];
+  final suffix = names == null || names.isEmpty
+      ? ''
+      : '; also in ${names.join(', ')}';
+  return '$label ($span$suffix)';
+}
+
+/// Resolves the counterpart file names per region owner: every
+/// cross-file window is attributed to the innermost function span
+/// containing its FIRST token, and the counterpart paths of that
+/// window's gram are unioned into the owner's set. A window straddling
+/// two functions therefore attributes to the first — the suffix is
+/// extraction context, not a precision claim. The analyzed file's own
+/// path ([ownPath]) is excluded; names are relativized against the
+/// store root ([_relativeName]), sorted for determinism and capped at
+/// [_regionCap] with a `(+n more)` marker (mirroring the region cap:
+/// the message is an inline editor diagnostic). [store] null — or no
+/// cross-file window — yields an empty map: no region names a
+/// counterpart.
+Map<int, List<String>> _counterpartNames(
+  /// The declaration spans, sorted by ascending start offset.
+  List<_FunctionSpan> spans,
+
+  /// The file's tokens, in source order (window i starts at token i).
+  List<SourceToken> tokens,
+
+  /// The file's k-gram hashes, in source order.
+  List<int> grams,
+
+  /// Per-window cross-file flag (parallel to [grams]).
+  List<bool> crossFileWindow,
+
+  /// The fingerprint store holding the counterpart entries, or null.
+  DuplicateStore? store,
+
+  /// The analyzed file's own path, excluded from the names.
+  String? ownPath,
+) {
+  if (store == null) return const <int, List<String>>{};
+  // Owner key -> union of counterpart paths over its attributed grams.
+  final perOwner = <int, Set<String>>{};
+  // One filesFor scan per distinct gram, memoized: a gram can head
+  // several windows.
+  final resolved = <int, List<String>>{};
+  for (var i = 0; i < grams.length; i++) {
+    if (!crossFileWindow[i]) continue;
+    final owner = _innermostSpanIndex(spans, tokens[i].offset);
+    var paths = resolved[grams[i]];
+    if (paths == null) {
+      paths = [
+        for (final path in store.filesFor(grams[i]))
+          if (path != ownPath) _relativeName(path, store.rootPath),
+      ]..sort();
+      resolved[grams[i]] = paths;
+    }
+    (perOwner[owner] ??= <String>{}).addAll(paths);
+  }
+  return {
+    for (final entry in perOwner.entries)
+      entry.key: _capNames(entry.value.toList()..sort()),
+  };
+}
+
+/// Caps a sorted counterpart-name list at [_regionCap] for display,
+/// appending a `(+n more)` marker when names were dropped — mirroring
+/// the region cap's rationale: the message is an inline editor
+/// diagnostic.
+List<String> _capNames(
+  /// The owner's sorted counterpart file names.
+  List<String> sortedNames,
+) {
+  final shown = sortedNames.take(_regionCap).toList();
+  final extra = sortedNames.length - shown.length;
+  if (extra > 0) shown.add('(+$extra more)');
+  return shown;
+}
+
+/// The message-readable form of a counterpart [path]: relative to the
+/// store root when both live under it (`other.dart`), the raw path
+/// otherwise — a relativization failure (cross-drive entries, say)
+/// degrades to the full path, never throws.
+String _relativeName(
+  /// The counterpart file's recorded path.
+  String path,
+
+  /// The store's project root.
+  String rootPath,
+) {
+  try {
+    return p.relative(path, from: rootPath);
+  } on p.PathException {
+    return path;
+  }
 }

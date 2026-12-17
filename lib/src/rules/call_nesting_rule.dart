@@ -17,7 +17,8 @@ import 'function_scope.dart';
 /// Depth semantics:
 ///
 /// * A call-like expression — [MethodInvocation],
-///   [FunctionExpressionInvocation], or [InstanceCreationExpression] —
+///   [FunctionExpressionInvocation], [InstanceCreationExpression],
+///   [DotShorthandInvocation], or [DotShorthandConstructorInvocation] —
 ///   roots a chain at depth 1; every argument level adds 1, so
 ///   `f(g(h(x)))` has depth 3.
 /// * Receivers do not nest: a fluent chain like `a.b().c().d()` has depth
@@ -243,11 +244,17 @@ class _Depths {
   }
 
   /// Whether [node] is a node type whose argument lists add nesting depth.
+  ///
+  /// Dot shorthands (stable since Dart 3.10) parse to
+  /// [DotShorthandInvocation] / [DotShorthandConstructorInvocation] and
+  /// carry argument lists like any other call: they count (T8 wiring).
   static bool _isCallLike(
     /// The node to classify.
     AstNode node,
   ) =>
       node is MethodInvocation ||
       node is FunctionExpressionInvocation ||
-      node is InstanceCreationExpression;
+      node is InstanceCreationExpression ||
+      node is DotShorthandInvocation ||
+      node is DotShorthandConstructorInvocation;
 }

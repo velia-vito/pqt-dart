@@ -7,7 +7,8 @@ import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/duplication_rule.dart';
 import 'package:pqt_dart/src/support/duplicate_store.dart';
 import 'package:pqt_dart/src/support/fingerprint.dart';
-import 'package:test/test.dart' show addTearDown;
+import 'package:test/test.dart'
+    show addTearDown, containsAll, expect, greaterThan, isNotEmpty;
 import 'package:test_reflective_loader/test_reflective_loader.dart';
 
 /// Parses [content] and returns its fingerprint-relevant tokens.
@@ -141,6 +142,118 @@ void f() {
     ]);
   }
 
+  // T8 counterpart naming: a cross-file region names the counterpart
+  // files from the store (`; also in ...`); the {3} template slot keeps
+  // its shape and single-file regions keep the plain form.
+
+  void test_cross_file_region_names_counterpart_file() async {
+    _recordOtherFile('void h() { int q = 0; compute(1, 2); print(0); }');
+    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    final source = '''
+void compute(int a, int b) {}
+
+void f() {
+  compute(1, 2);
+}
+''';
+    // Same fixture + share as test_cross_file_duplicate_fires (12/24 =
+    // 50.0%): the region list now carries the counterpart file name.
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('void f'),
+        'void'.length,
+        messageContainsAll: [
+          'Duplicated regions: f (lines 3-4; also in other.dart)',
+        ],
+      ),
+    ]);
+  }
+
+  void test_cross_file_regions_list_every_counterpart_file() async {
+    _recordOtherFile('void h() { int q = 0; compute(1, 2); print(0); }');
+    const second = 'void k() { compute(1, 2); print(0); }';
+    final secondPath = '${tempRoot.path}/second.dart';
+    File(secondPath).writeAsStringSync(second);
+    store.recordFile(
+      path: secondPath,
+      tokens: tokensOf(second),
+      minTokens: 6,
+      content: second,
+    );
+    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    final source = '''
+void compute(int a, int b) {}
+
+void f() {
+  compute(1, 2);
+}
+''';
+    // Both counterparts are named, sorted alphabetically.
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('void f'),
+        'void'.length,
+        messageContainsAll: [
+          'Duplicated regions: f (lines 3-4; also in other.dart, '
+              'second.dart)',
+        ],
+      ),
+    ]);
+  }
+
+  void test_in_file_regions_carry_no_counterpart_suffix() async {
+    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    final source = '''
+void compute(int a, int b) {}
+
+void f() {
+  compute(1, 2);
+  compute(1, 2);
+}
+''';
+    // The in-file repeat fixture (same as test_in_file_duplicate_region_
+    // fires): no store counterpart exists, so the region entry keeps the
+    // plain `f (lines 4-5)` form — a `; also in ...` suffix would break
+    // this containment pin.
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('compute(1'),
+        'compute'.length,
+        messageContainsAll: ['Duplicated regions: f (lines 4-5)'],
+      ),
+    ]);
+  }
+
+  // filesFor (the store side of the counterpart names), covered through
+  // the rule suite per the batch contract (duplicate_store_test.dart is
+  // off-limits this batch).
+
+  void test_files_for_lists_the_files_holding_a_gram() async {
+    _recordOtherFile('void h() { int q = 0; compute(1, 2); print(0); }');
+    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    final source = '''
+void compute(int a, int b) {}
+
+void f() {
+  compute(1, 2);
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('void f'), 'void'.length),
+    ]);
+    // The analyzed file records itself, so the matched call-run gram is
+    // held by BOTH files — filesFor names them.
+    final grams = computeGrams(tokensOf(source), 6);
+    final holders = {for (final g in grams) ...store.filesFor(g)};
+    expect(
+      holders,
+      containsAll(<String>[
+        convertPath(testFilePath),
+        '${tempRoot.path}/other.dart',
+      ]),
+    );
+  }
+
   // Liveness control for the cross-file test: the SAME file is clean
   // when no other fingerprint is recorded.
 
@@ -238,6 +351,34 @@ void f() {
   void test_file_smaller_than_min_tokens_is_clean() async {
     _useRule(DuplicationRule(dupConfig(), store)); // default min_tokens 50
     await assertNoDiagnostics('void f() {}'); // 6 tokens < 50
+  }
+
+  // T8 eviction wiring: a file that shrank below min_tokens has its
+  // stale fingerprint evicted on the next analysis — the ghost must not
+  // keep counting toward cross-file matches.
+
+  void test_shrunken_file_evicts_its_stale_fingerprint() async {
+    _useRule(DuplicationRule(dupConfig(minTokens: 8), store));
+    const stale = 'void h() { int q = 0; compute(1, 2); print(0); }';
+    final staleTokens = tokensOf(stale);
+    final staleGrams = computeGrams(staleTokens, 8);
+    expect(staleGrams, isNotEmpty);
+    // Pre-record the analyzed file's path with the LONG fingerprint (the
+    // ghost stands in for a previous session's cache — the path is fake,
+    // so no store reload resurrects it). The path must be the harness-
+    // converted one ([convertPath]): that is the form the rule records
+    // via context.currentUnit.file.path, and eviction matches on it.
+    store.recordFile(
+      path: convertPath(testFilePath),
+      tokens: staleTokens,
+      minTokens: 8,
+      content: stale,
+    );
+    expect(store.fileCountFor(staleGrams.first), greaterThan(0));
+    // The file is now SHORT (6 tokens < 8): the rule evicts the ghost
+    // instead of fingerprinting it.
+    await assertNoDiagnostics('void f() {}');
+    expect(store.fileCountFor(staleGrams.first), 0);
   }
 
   // Comments are not tokens: identical comment blocks must NOT create

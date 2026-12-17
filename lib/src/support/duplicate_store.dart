@@ -154,6 +154,19 @@ class DuplicateStore {
   /// the store's.
   int fileCountFor(int gram) => _index[gram] ?? 0;
 
+  /// The paths of the recorded files whose fingerprints include [gram].
+  ///
+  /// The counterpart-file side of [fileCountFor]: WHICH files hold [gram]
+  /// (not how many), for the duplication rule's cross-file region context
+  /// (T8 wiring). A linear scan of the loaded entries: this is the
+  /// message-rendering path — one query per distinct cross-file gram at
+  /// report time — so the cost is immaterial and the store keeps its
+  /// single-index shape (the inverted index counts; it does not name).
+  Set<String> filesFor(int gram) => {
+    for (final entry in _entries.values)
+      if (entry.grams.contains(gram)) entry.path,
+  };
+
   // Cache problems must never crash analysis: degradation is intentional.
   // ignore: pqt_dart/pqt_swallowed_errors
   /// Loads every entry file from disk, self-healing as it goes: corrupt
