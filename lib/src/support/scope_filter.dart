@@ -13,7 +13,8 @@
 ///   `lib/gen/foo.g.dart`; `'*'` never matches a nested path.
 ///
 /// Matching is case-sensitive; the empty pattern matches nothing; empty
-/// segments (from trailing/duplicate slashes) are ignored.
+/// and `.` segments (from trailing/duplicate slashes or `./`-relative
+/// prefixes) are ignored.
 bool scopeMatches(String pattern, String slashPath) {
   final normalized = pattern.replaceAll(r'\', '/');
   final patternSegments = _segments(normalized);
@@ -22,11 +23,14 @@ bool scopeMatches(String pattern, String slashPath) {
   if (!normalized.contains('*') && !normalized.contains('?')) {
     return _matchesPrefix(patternSegments, pathSegments);
   }
-  return _matchesGlob(patternSegments, pathSegments, 0, 0);
+  // The memo starts empty per call: (pi, si) keys index THIS path's
+  // segments, so recorded failures never carry across paths.
+  return _matchesGlob(patternSegments, pathSegments, 0, 0, {});
 }
 
 /// Splits [path] on `/`, dropping empty segments (from leading,
-/// trailing, or duplicated slashes).
+/// trailing, or duplicated slashes) and `.` segments (self-relative
+/// path components such as the `./` prefix of `'./lib'`).
 List<String> _segments(
   /// The slash-normalized path to split.
   String path,
@@ -34,9 +38,9 @@ List<String> _segments(
     .split('/')
     .where(
       (
-        /// One candidate segment; empty candidates are dropped.
+        /// One candidate segment; empty or `.` candidates are dropped.
         segment,
-      ) => segment.isNotEmpty,
+      ) => segment.isNotEmpty && segment != '.',
     )
     .toList();
 
@@ -58,6 +62,13 @@ bool _matchesPrefix(
 }
 
 /// Segment-wise glob match starting at [patternIndex]/[pathIndex].
+///
+/// [failed] memoizes (pi, si) pairs already proven NOT to match: the
+/// subproblem "does `pattern[pi..]` match `path[si..]`?" is a pure
+/// function of those indices (both lists are immutable here), and `**`
+/// recursion strictly advances pi, so an in-flight pair never re-enters
+/// itself. Repeated `**` segments would otherwise re-walk the same
+/// suffixes exponentially.
 bool _matchesGlob(
   /// Pattern segments; `**` spans zero or more path segments.
   List<String> pattern,
@@ -70,12 +81,42 @@ bool _matchesGlob(
 
   /// Index of the next unconsumed path segment.
   int si,
+
+  /// Memoized (pi, si) pairs that failed to match, keyed
+  /// `pi * (path.length + 1) + si` (si ranges over `0..path.length`).
+  Set<int> failed,
+) {
+  final key = pi * (path.length + 1) + si;
+  if (failed.contains(key)) return false;
+  final matched = _globFrom(pattern, path, pi, si, failed);
+  if (!matched) failed.add(key);
+  return matched;
+}
+
+/// The raw segment-wise glob recursion: does `pattern[pi..]` match
+/// `path[si..]`? [failed] is threaded for the memoized entry point
+/// [_matchesGlob], which every recursive step routes back through.
+bool _globFrom(
+  /// Pattern segments; `**` spans zero or more path segments.
+  List<String> pattern,
+
+  /// Slash-split path segments being matched.
+  List<String> path,
+
+  /// Index of the next unconsumed pattern segment.
+  int pi,
+
+  /// Index of the next unconsumed path segment.
+  int si,
+
+  /// The memo of [_matchesGlob]; recursive steps re-enter it there.
+  Set<int> failed,
 ) {
   while (pi < pattern.length && si < path.length) {
     if (pattern[pi] == '**') {
       // Consume zero or more path segments, then retry the tail.
       for (var skip = si; skip <= path.length; skip++) {
-        if (_matchesGlob(pattern, path, pi + 1, skip)) return true;
+        if (_matchesGlob(pattern, path, pi + 1, skip, failed)) return true;
       }
       return false;
     }

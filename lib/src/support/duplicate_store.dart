@@ -6,6 +6,16 @@ import 'package:path/path.dart' as p;
 
 import 'fingerprint.dart';
 
+/// Scope predicate for store loads: true when the [String] argument —
+/// an absolute file path — sits inside the caller's current scope
+/// (`paths` / `exclude`); see [DuplicateStore.ensureLoaded].
+///
+/// A typedef rather than an inline function type: the analyzer does not
+/// associate doc comments with inline function-typed parameters, so the
+/// doc_comment gate could never be satisfied on such a parameter
+/// (family precedent: `_AwaitSink`, `_CatchSink`).
+typedef InScopePredicate = bool Function(String);
+
 /// The on-disk fingerprint cache for one project root.
 ///
 /// Layout: `<root>/.pqt-cache/entries/<hash>.json` — one small JSON entry
@@ -32,7 +42,9 @@ class DuplicateStore {
 
   final String rootPath;
 
-  /// Loaded fingerprint entries, keyed by absolute file path.
+  /// Loaded fingerprint entries, keyed by [_canonicalKey] of the file
+  /// path (case-folded on Windows: `Lib/A.dart` and `lib/a.dart` are
+  /// one file there, so they share one entry).
   final Map<String, _Entry> _entries = {};
 
   /// Inverted index: k-gram hash → number of files containing it.
@@ -61,13 +73,22 @@ class DuplicateStore {
   /// caller is about to refresh via [recordFile] — that file's tokens are
   /// already in hand from the analyzer, so rescanning it would double the
   /// parse work.
-  void ensureLoaded({required int minTokens, String? exceptPath}) {
+  ///
+  /// [inScope], when supplied, is consulted per loaded entry: an entry
+  /// whose file sits outside the caller's current scope (`paths` /
+  /// `exclude`) is dropped from memory AND deleted from disk — a file
+  /// re-entering the scope re-tokenizes on the next analyze.
+  void ensureLoaded({
+    required int minTokens,
+    String? exceptPath,
+    InScopePredicate? inScope,
+  }) {
     if (_loaded && _loadedMinTokens == minTokens) return;
     _loaded = true;
     _loadedMinTokens = minTokens;
     _entries.clear();
     _index.clear();
-    _loadEntries(minTokens, exceptPath);
+    _loadEntries(minTokens, exceptPath, inScope);
   }
 
   /// Records [tokens] as the fingerprint of [path] under [minTokens].
@@ -85,7 +106,8 @@ class DuplicateStore {
   }) {
     if (!_loaded) ensureLoaded(minTokens: minTokens, exceptPath: path);
     final contentHash = content == null ? null : stableHash(content);
-    final existing = _entries[path];
+    final key = _canonicalKey(path);
+    final existing = _entries[key];
     if (existing != null &&
         contentHash != null &&
         existing.contentHash == contentHash &&
@@ -103,8 +125,26 @@ class DuplicateStore {
       size: _size(path),
       grams: grams,
     );
-    _entries[path] = entry;
+    _entries[key] = entry;
     _writeEntry(entry);
+  }
+
+  /// Evicts [path]: drops its in-memory entry (and its index counts)
+  /// and deletes the entry file from disk.
+  ///
+  /// The duplication rule calls this when a file's token count falls
+  /// below `min_tokens` (T8 wiring): without eviction a stale
+  /// fingerprint would keep counting toward cross-file matches after
+  /// the file stopped being fingerprinted. Evicting an unrecorded path
+  /// is a no-op beyond the idempotent disk delete.
+  void evictFile(
+    /// File path to evict from the store.
+    String path,
+  ) {
+    final key = _canonicalKey(path);
+    final existing = _entries.remove(key);
+    if (existing != null) _removeFromIndex(existing.grams);
+    _deleteQuietly(_entryFileFor(path));
   }
 
   /// The number of recorded files whose fingerprints include [gram].
@@ -125,6 +165,10 @@ class DuplicateStore {
 
     /// Path whose rescan the caller handles itself (see [ensureLoaded]).
     String? exceptPath,
+
+    /// Scope filter for loaded entries; null keeps everything
+    /// (see [ensureLoaded]).
+    InScopePredicate? inScope,
   ) {
     if (!_entriesDir.existsSync()) return;
     final List<File> files;
@@ -148,15 +192,20 @@ class DuplicateStore {
         _deleteQuietly(file); // deleted: drop the orphan
         continue;
       }
-      if (entry.path == exceptPath) {
+      if (inScope != null && !inScope(entry.path)) {
+        _deleteQuietly(file); // out of scope: drop
+        continue;
+      }
+      if (exceptPath != null &&
+          _canonicalKey(entry.path) == _canonicalKey(exceptPath)) {
         // The caller refreshes this file via recordFile.
-        _entries[entry.path] = entry;
+        _entries[_canonicalKey(entry.path)] = entry;
         continue;
       }
       if (entry.minTokens != minTokens) {
         final rescanned = _rescan(entry.path, minTokens);
         if (rescanned != null) {
-          _entries[entry.path] = rescanned;
+          _entries[_canonicalKey(entry.path)] = rescanned;
         }
         continue;
       }
@@ -167,7 +216,7 @@ class DuplicateStore {
           mtime == entry.mtimeMs &&
           size == entry.size) {
         // Stat matches: trust the cache.
-        _entries[entry.path] = entry;
+        _entries[_canonicalKey(entry.path)] = entry;
         continue;
       }
       // Stat differs (or is unavailable): verify by content hash.
@@ -179,12 +228,12 @@ class DuplicateStore {
       if (stableHash(content) == entry.contentHash) {
         // Same content, new stat (e.g. a touch): refresh the stat only.
         final refreshed = entry.withStat(mtime, size);
-        _entries[entry.path] = refreshed;
+        _entries[_canonicalKey(entry.path)] = refreshed;
         _writeEntry(refreshed);
       } else {
         final rescanned = _rescan(entry.path, minTokens, content: content);
         if (rescanned != null) {
-          _entries[entry.path] = rescanned;
+          _entries[_canonicalKey(entry.path)] = rescanned;
         } else {
           _deleteQuietly(file); // unparseable: drop
         }
@@ -283,20 +332,32 @@ class DuplicateStore {
     return File(p.join(_entriesDir.path, '${_pathHash(path)}.json'));
   }
 
+  /// Canonical map key / hash input for [path]: absolute, normalized
+  /// separators, and (on Windows) case-folded, so `Lib/A.dart` and
+  /// `lib/a.dart` — the SAME file on a case-insensitive filesystem —
+  /// share one entry. `p.canonicalize` preserves case, hence the
+  /// explicit fold.
+  static String _canonicalKey(
+    /// File path to canonicalize.
+    String path,
+  ) {
+    final canonical = p.canonicalize(path);
+    return Platform.isWindows ? canonical.toLowerCase() : canonical;
+  }
+
   /// Hash-based entry file name: safe for paths with spaces, unicode, `#`
   /// and friends (PLAN section 7). The entry's real path lives inside the
-  /// JSON. A 64-bit collision would overwrite one entry with another —
-  /// astronomically unlikely and self-healing (both files re-record when
-  /// next analyzed).
+  /// JSON. 63 bits (16 hex digits): a collision would overwrite one
+  /// entry with another — astronomically unlikely and self-healing
+  /// (both files re-record when next analyzed).
   static String _pathHash(
     /// File path to canonicalize and hash.
     String path,
-  ) {
-    // canonicalize: absolute + normalized separators, no filesystem
-    // access. Case-only renames leave an orphan entry that the
-    // load-time existence check drops.
-    return stableHash(p.canonicalize(path)).toUnsigned(64).toRadixString(16);
-  }
+  ) =>
+      stableHash(_canonicalKey(path))
+          .toUnsigned(63)
+          .toRadixString(16)
+          .padLeft(16, '0');
 
   // A locked/read-only cache target degrades to in-memory-only (the old
   // entry survives; the next load converges via rescan).
@@ -438,6 +499,10 @@ class _Entry {
     try {
       final decoded = jsonDecode(jsonText);
       if (decoded is! Map<String, dynamic>) return null;
+      // Version gate (G1/P3): entries written before the fingerprint
+      // format bumped are ignored -- the caller deletes them and the
+      // file re-records under the current format.
+      if (decoded['formatVersion'] != fingerprintFormatVersion) return null;
       final path = decoded['path'];
       final minTokens = decoded['minTokens'];
       final contentHash = decoded['contentHash'];
@@ -466,8 +531,10 @@ class _Entry {
     }
   }
 
-  /// The entry's fields as a JSON-encodable map.
+  /// The entry's fields as a JSON-encodable map. The format version is
+  /// written alongside the fields so the parser can version-gate.
   Map<String, Object?> toJson() => {
+    'formatVersion': fingerprintFormatVersion,
     'path': path,
     'minTokens': minTokens,
     'contentHash': contentHash,

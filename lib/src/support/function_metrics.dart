@@ -112,8 +112,10 @@ int codeLineCount(AstNode declaration, CompilationUnit unit) {
   }
   for (; token != null && token.offset < declaration.end; token = token.next) {
     if (token.isSynthetic || token is CommentToken) continue;
-    // Synthetic tokens have no source position; getLocation would throw.
-    if (token.offset < 0) continue;
+    // Synthetic tokens have no source position, and zero-length tokens
+    // have no end-1 position to resolve; getLocation below would throw
+    // or misattribute the line for either.
+    if (token.offset < 0 || token.length == 0) continue;
     if (_isInside(token, excluded)) continue;
     final startLine = lineInfo.getLocation(token.offset).lineNumber;
     final endLine = lineInfo.getLocation(token.end - 1).lineNumber;

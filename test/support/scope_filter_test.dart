@@ -5,7 +5,9 @@
 // * patterns containing `*` or `?` are segment-wise globs (`**` spans
 //   zero or more segments; `*`/`?` stay inside one segment);
 // * matching is case-sensitive; backslashes in patterns are tolerated;
-// * the empty pattern matches nothing; trailing slashes are ignored.
+// * the empty pattern matches nothing; trailing slashes are ignored;
+// * empty and `.` segments are dropped ('./lib' == 'lib', 'lib/./x' ==
+//   'lib/x');
 
 import 'package:pqt_dart/src/support/scope_filter.dart';
 import 'package:test/test.dart';
@@ -95,6 +97,65 @@ void main() {
       // whose name starts with 'lib' - not nested paths by accident.
       expect(scopeMatches('lib*', 'libfoo.dart'), isTrue);
       expect(scopeMatches('lib*', 'lib/foo.dart'), isFalse);
+    });
+  });
+
+  group('dot segments', () {
+    test('a `./`-prefixed pattern behaves like the bare pattern', () {
+      expect(scopeMatches('./lib', 'lib/foo.dart'), isTrue);
+      expect(scopeMatches('./lib/x.dart', 'lib/x.dart'), isTrue);
+      expect(scopeMatches('./lib', 'libx/a.dart'), isFalse);
+    });
+
+    test('`.` segments inside the path are dropped', () {
+      expect(scopeMatches('lib', 'lib/./foo.dart'), isTrue);
+      expect(scopeMatches('lib/foo.dart', 'lib/./foo.dart'), isTrue);
+    });
+
+    test('glob patterns tolerate dot segments too', () {
+      expect(scopeMatches('./lib/**/*.g.dart', 'lib/./gen/a.g.dart'), isTrue);
+      expect(scopeMatches('lib/**', 'lib/./x'), isTrue);
+    });
+
+    test('lone-dot patterns and paths match nothing', () {
+      expect(scopeMatches('.', 'lib/foo.dart'), isFalse);
+      expect(scopeMatches('lib', '.'), isFalse);
+      expect(scopeMatches('.', '.'), isFalse);
+      expect(scopeMatches('./', 'lib/foo.dart'), isFalse);
+    });
+  });
+
+  group('glob memoization (repeated `**`)', () {
+    test('repeated-`**` outcomes are unchanged by the memo', () {
+      // The (pi, si) failure memo must be outcome-preserving: the
+      // same decisions as the plain backtracking walk. NOTE: `**` is
+      // only its own segment when slash-separated -- '**/a' is a
+      // multi-segment pattern, 'a**b' is one wildcard segment.
+      expect(scopeMatches('**/a/**/b/**/c', 'x/a/y/b/z/c'), isTrue);
+      expect(scopeMatches('**/a/**/b/**/c', 'x/a/y/z/c'), isFalse);
+      expect(scopeMatches('**/**/**/x', 's0/s1/s2/x'), isTrue);
+      expect(scopeMatches('**/**/**/x', 's0/s1/s2'), isFalse);
+      expect(scopeMatches('a/**/**/b', 'a/s0/s1/b'), isTrue);
+      expect(scopeMatches('a/**/**/b', 'a/s0/s1/s2'), isFalse);
+      expect(scopeMatches('**/x/**/x', 'x/x/x'), isTrue);
+      expect(scopeMatches('**/x/**/x', 'x/y'), isFalse);
+    });
+
+    test('the exponential shape (five `**` groups) stays correct', () {
+      // Exhaustive-failure shape: the four `**/s` groups match at
+      // EVERY position, so WITHOUT the memo the walk re-explores the
+      // suffix tree ~n^4 times before the final `**/q` exhausts. The
+      // memo collapses it to one pass per (pattern-index, path-index)
+      // pair; correctness must not change.
+      final deep = List.generate(22, (_) => 's').join('/');
+      expect(scopeMatches('**/s/**/s/**/s/**/s/**/q', '$deep/nope'), isFalse);
+      expect(
+        scopeMatches(
+          '**/seg5/**/seg11/**/seg17/**',
+          List.generate(22, (i) => 'seg$i').join('/'),
+        ),
+        isTrue,
+      );
     });
   });
 }

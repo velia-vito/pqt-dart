@@ -130,8 +130,14 @@ void f() {
   compute(1, 2);
 }
 ''';
+    // FINDING (G1/P3 re-pin): the old pin anchored at the `compute`
+    // call site (offset 44): under name-hashed grams the only match was
+    // the 7-token call run. Identifier erasure (fingerprint format 2)
+    // makes f's header `void <id> ( ) { <id>` match the other file's
+    // `void <id> ( ) { <id>` too, so the FIRST duplicated token is f's
+    // `void` (offset 31) and the share is 12/24 = 50.0%.
     await assertDiagnostics(source, [
-      lint(source.indexOf('compute(1'), 'compute'.length),
+      lint(source.indexOf('void f'), 'void'.length),
     ]);
   }
 
@@ -149,12 +155,15 @@ void f() {
 ''');
   }
 
-  // Percentage-math boundaries (the cross-file fixture shares the
-  // 7-token run `compute ( 1 , 2 ) ;` = 7 of 24 tokens = 29.2%).
+  // Percentage-math boundaries. FINDING (G1/P3 re-pin): the old pins
+  // straddled 29.2% (the 7-token run `compute ( 1 , 2 ) ;` = 7 of 24
+  // tokens). Identifier erasure adds the f-header match, so the fixture
+  // now measures 12 of 24 tokens = 50.0%; the limits straddle THAT
+  // (49 fires, 51 is clean) and the anchor is f's `void` (offset 31).
 
   void test_fires_just_above_limit_percent() async {
     _recordOtherFile('void h() { int q = 0; compute(1, 2); print(0); }');
-    _useRule(DuplicationRule(dupConfig(limitPercent: 29, minTokens: 6), store));
+    _useRule(DuplicationRule(dupConfig(limitPercent: 49, minTokens: 6), store));
     final source = '''
 void compute(int a, int b) {}
 
@@ -163,13 +172,13 @@ void f() {
 }
 ''';
     await assertDiagnostics(source, [
-      lint(source.indexOf('compute(1'), 'compute'.length),
+      lint(source.indexOf('void f'), 'void'.length),
     ]);
   }
 
   void test_clean_below_limit_percent() async {
     _recordOtherFile('void h() { int q = 0; compute(1, 2); print(0); }');
-    _useRule(DuplicationRule(dupConfig(limitPercent: 30, minTokens: 6), store));
+    _useRule(DuplicationRule(dupConfig(limitPercent: 51, minTokens: 6), store));
     await assertNoDiagnostics('''
 void compute(int a, int b) {}
 
@@ -190,7 +199,7 @@ void f() {
 }
 ''';
     await assertDiagnostics(source, [
-      lint(source.indexOf('compute(1'), 'compute'.length),
+      lint(source.indexOf('void f'), 'void'.length),
     ]);
   }
 

@@ -12,6 +12,11 @@ List<SourceToken> tokensOf(String content) => extractTokens(
 SourceToken tokenAt(String lexeme, [int offset = 0]) =>
     SourceToken(lexeme, offset, lexeme.length);
 
+/// Builds an IDENTIFIER [SourceToken] with a fixed position: it hashes
+/// as the placeholder in [computeGrams], so renames are invisible.
+SourceToken identifierAt(String lexeme, [int offset = 0]) =>
+    SourceToken(lexeme, offset, lexeme.length, isIdentifier: true);
+
 void main() {
   group('stableHash', () {
     test('is deterministic for the same input', () {
@@ -62,6 +67,24 @@ void f() {
       final y = computeGrams([tokenAt('a'), tokenAt('bc'), tokenAt('d')], 2);
       expect(x, isNot(y));
     });
+
+    test('identifier flags mark non-keyword identifiers only', () {
+      // TokenType.IDENTIFIER semantics: type names count as identifiers
+      // (`int` here), keywords do not (`void`), punctuation does not.
+      final tokens = tokensOf('void alpha(int beta) => beta;');
+      final flagged = tokens.where((t) => t.isIdentifier).map((t) => t.lexeme);
+      expect(flagged, ['alpha', 'int', 'beta', 'beta']);
+    });
+
+    test('parsed clones differing only in names match', () {
+      // End-to-end through extractTokens + computeGrams (G1/P3):
+      // alpha/beta vs gamma/delta are all IDENTIFIER tokens -> they
+      // hash as the placeholder -> identical grams.
+      final a = tokensOf('void alpha() { beta(1); }');
+      final b = tokensOf('void gamma() { delta(1); }');
+      expect(a.map((t) => t.isIdentifier), b.map((t) => t.isIdentifier));
+      expect(computeGrams(a, 3), computeGrams(b, 3));
+    });
   });
 
   group('computeGrams', () {
@@ -87,6 +110,40 @@ void f() {
       final gb = computeGrams(b, 3);
       expect(ga.sublist(0, 3), gb.sublist(0, 3));
       expect(ga[3], isNot(gb[3]));
+    });
+
+    test('identifier renames are fingerprint-invisible', () {
+      // Same shape, different identifier names: every identifier hashes
+      // as the fixed placeholder, so the grams must be identical.
+      final a = computeGrams([
+        identifierAt('counter'),
+        tokenAt('='),
+        tokenAt('1'),
+        tokenAt(';'),
+      ], 3);
+      final b = computeGrams([
+        identifierAt('total'),
+        tokenAt('='),
+        tokenAt('1'),
+        tokenAt(';'),
+      ], 3);
+      expect(a, b);
+    });
+
+    test('keywords keep their lexeme identity', () {
+      // Only IDENTIFIER tokens normalize: two different keywords in the
+      // same shape must still fingerprint differently.
+      final voidKw = computeGrams([
+        tokenAt('void'),
+        identifierAt('f'),
+        tokenAt('('),
+      ], 3);
+      final intKw = computeGrams([
+        tokenAt('int'),
+        identifierAt('f'),
+        tokenAt('('),
+      ], 3);
+      expect(voidKw, isNot(intKw));
     });
   });
 }
