@@ -11,6 +11,13 @@ import '../config.dart';
 import '../pqt_config_access.dart';
 import 'function_scope.dart';
 
+/// Sink invoked for every await collected inside the measured scope.
+///
+/// A typedef rather than an inline function type: the analyzer does not
+/// associate doc comments with inline function-typed parameters, so the
+/// doc_comment gate could never be satisfied on such a parameter.
+typedef _AwaitSink = void Function(AwaitExpression);
+
 /// Reports functions with more `await` expressions inside loops than the
 /// configured limit (`await_in_loop.limit`, default 0 — fire on any
 /// occurrence).
@@ -89,46 +96,90 @@ class AwaitInLoopRule extends AnalysisRule {
   }
 }
 
+/// Visits every declaration kind the await-in-loop gate covers.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule instance whose diagnostics are reported.
   final AwaitInLoopRule rule;
+
+  /// The maximum number of in-loop awaits allowed per function.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Binds the owning rule and the limit this visitor checks against.
+  _Visitor(
+    /// The rule whose diagnostics are reported.
+    this.rule,
 
+    /// The maximum number of in-loop awaits allowed per function.
+    this.limit,
+  );
+
+  /// Measures a top-level function's in-loop awaits.
   @override
-  void visitFunctionDeclaration(FunctionDeclaration node) => _measure(
+  void visitFunctionDeclaration(
+    /// The visited function declaration whose awaits are measured.
+    FunctionDeclaration node,
+  ) => _measure(
     node,
     ownFunctionExpression: node.functionExpression,
     nameToken: node.name,
   );
 
+  /// Measures a method's in-loop awaits.
   @override
-  void visitMethodDeclaration(MethodDeclaration node) =>
-      _measure(node, nameToken: node.name);
+  void visitMethodDeclaration(
+    /// The visited method declaration whose awaits are measured.
+    MethodDeclaration node,
+  ) => _measure(node, nameToken: node.name);
 
+  /// Measures a constructor declaration; registered for family
+  /// completeness (a constructor body cannot be async, so the
+  /// measurement is provably always 0).
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) =>
+  void visitConstructorDeclaration(
+    /// The visited constructor declaration.
+    ConstructorDeclaration node,
+  ) =>
       // A constructor body cannot be async; registered for family
       // consistency (the measurement is provably always 0).
       _measure(node, sourceRange: node.errorRange);
 
+  /// Measures a function expression's in-loop awaits; only the
+  /// outermost standalone closure is measured (a nested closure folds
+  /// into its enclosing declaration).
   @override
-  void visitFunctionExpression(FunctionExpression node) {
+  void visitFunctionExpression(
+    /// The visited function expression node.
+    FunctionExpression node,
+  ) {
     // A closure inside a named declaration folds into that declaration;
     // only the outermost standalone closure gets its own measurement.
     if (!isStandaloneFunctionExpression(node)) return;
     _measure(node);
   }
 
+  /// Counts the awaits attributed to [scope] and reports the owning
+  /// declaration when the count exceeds the limit.
   void _measure(
+    /// The declaration whose body is measured for in-loop awaits.
     AstNode scope, {
+
+    /// The declaration's own FunctionExpression wrapper, exempt from
+    /// the boundary check (a FunctionDeclaration's wrapper is not a
+    /// function boundary).
     AstNode? ownFunctionExpression,
+
+    /// The token to report at; the whole [scope] node when null.
     Token? nameToken,
+
+    /// An explicit source range to report at instead of a token.
     SourceRange? sourceRange,
   }) {
     var count = 0;
     for (final child in scope.childEntities.whereType<AstNode>()) {
-      _collect(child, scope, ownFunctionExpression, (awaitNode) {
+      _collect(child, scope, ownFunctionExpression, (
+        /// The await expression collected from the measured subtree.
+        awaitNode,
+      ) {
         if (_isInsideLoop(awaitNode, scope, ownFunctionExpression)) count++;
       });
     }
@@ -142,11 +193,22 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
   }
 
+  /// Walks [node]'s subtree handing every await to [onAwait]: awaits
+  /// behind a loop ancestor count; nested local functions are never
+  /// entered (they measure on their own, no double counting).
   void _collect(
+    /// The subtree node currently being walked.
     AstNode node,
+
+    /// The declaration whose in-loop awaits are being measured.
     AstNode scope,
+
+    /// The scope's own FunctionExpression wrapper, exempt from the
+    /// boundary check (see [_isInsideLoop]).
     AstNode? ownFunctionExpression,
-    void Function(AwaitExpression) onAwait,
+
+    /// Called for every collected await; decides whether it counts.
+    _AwaitSink onAwait,
   ) {
     if (node is AwaitExpression) {
       onAwait(node);
@@ -159,9 +221,17 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
   }
 
+  /// Whether [awaitNode] sits inside a loop before reaching the measured
+  /// [scope]: a loop ancestor means the await counts; a function boundary
+  /// (other than the scope's own wrapper) means it does not.
   static bool _isInsideLoop(
+    /// The await expression being classified.
     AstNode awaitNode,
+
+    /// The declaration whose body is measured.
     AstNode scope,
+
+    /// The scope's own FunctionExpression wrapper, not a boundary.
     AstNode? ownFunctionExpression,
   ) {
     for (
@@ -179,13 +249,23 @@ class _Visitor extends SimpleAstVisitor<void> {
     return false;
   }
 
-  static bool _isLoop(AstNode node) =>
+  /// Whether [node] is one of the loop forms the gate counts: for,
+  /// for-in, while, do-while or a collection-for element.
+  static bool _isLoop(
+    /// The node to classify as a loop form or not.
+    AstNode node,
+  ) =>
       node is ForStatement ||
       node is ForElement ||
       node is WhileStatement ||
       node is DoStatement;
 
-  static bool _isFunctionBoundary(AstNode node) =>
+  /// Whether [node] is function-like: an await past one runs when that
+  /// function runs, never per iteration of an enclosing loop.
+  static bool _isFunctionBoundary(
+    /// The node to classify as a function boundary or not.
+    AstNode node,
+  ) =>
       node is FunctionDeclaration ||
       node is MethodDeclaration ||
       node is ConstructorDeclaration ||

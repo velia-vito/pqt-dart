@@ -53,6 +53,8 @@ class FlagArgumentsRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// The project config to read limits from, or null to consult
+  /// `pqt_dart.yaml` at analysis time.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -60,11 +62,13 @@ class FlagArgumentsRule extends AnalysisRule {
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
   /// positional so the private field can use an initializing formal.
-  FlagArgumentsRule([this._config])
-    : super(
-        name: 'pqt_flag_arguments',
-        description: 'Boolean parameters (positional + named) per function.',
-      );
+  FlagArgumentsRule([
+    /// The config to read the limit from, or null for `pqt_dart.yaml`.
+    this._config,
+  ]) : super(
+         name: 'pqt_flag_arguments',
+         description: 'Boolean parameters (positional + named) per function.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -87,30 +91,57 @@ class FlagArgumentsRule extends AnalysisRule {
   }
 }
 
+/// Visits every declaration kind the flag-arguments gate covers.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule instance whose diagnostics are reported.
   final FlagArgumentsRule rule;
+
+  /// The maximum number of boolean parameters allowed per function.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Binds the owning rule and the limit this visitor checks against.
+  _Visitor(
+    /// The rule whose diagnostics are reported.
+    this.rule,
 
-  @override
-  void visitFunctionDeclaration(FunctionDeclaration node) =>
-      _measure(node, node.functionExpression.parameters, nameToken: node.name);
+    /// The maximum number of boolean parameters allowed per function.
+    this.limit,
+  );
 
+  /// Counts a top-level function's boolean parameters.
   @override
-  void visitMethodDeclaration(MethodDeclaration node) =>
-      _measure(node, node.parameters, nameToken: node.name);
+  void visitFunctionDeclaration(
+    /// The visited function declaration whose parameters are counted.
+    FunctionDeclaration node,
+  ) => _measure(node, node.functionExpression.parameters, nameToken: node.name);
 
+  /// Counts a method's boolean parameters.
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) =>
+  void visitMethodDeclaration(
+    /// The visited method declaration whose parameters are counted.
+    MethodDeclaration node,
+  ) => _measure(node, node.parameters, nameToken: node.name);
+
+  /// Counts a constructor's boolean parameters; the report starts at the
+  /// class name (see the body comment).
+  @override
+  void visitConstructorDeclaration(
+    /// The visited constructor declaration.
+    ConstructorDeclaration node,
+  ) =>
       // An unnamed constructor's `name` is null (its name is the class
       // name); `errorRange` spans the constructor's name portion -- the
       // class name when unnamed, the full `Class.name` when named -- so
       // the diagnostic always starts at the class name.
       _measure(node, node.parameters, sourceRange: node.errorRange);
 
+  /// Counts an outermost standalone closure's boolean parameters; a
+  /// nested closure's parameters count toward nothing.
   @override
-  void visitFunctionExpression(FunctionExpression node) {
+  void visitFunctionExpression(
+    /// The visited function expression node.
+    FunctionExpression node,
+  ) {
     // A closure inside a named declaration is skipped: only the
     // outermost standalone closure gets its own measurement, and a
     // nested closure's parameters count toward nothing.
@@ -118,10 +149,19 @@ class _Visitor extends SimpleAstVisitor<void> {
     _measure(node, node.parameters);
   }
 
+  /// Counts the boolean-typed parameters of [parameters] and reports the
+  /// owning declaration when the count exceeds the limit.
   void _measure(
+    /// The declaration being measured (the report target).
     AstNode node,
+
+    /// The parameter list to count; null skips the measurement.
     FormalParameterList? parameters, {
+
+    /// The token to report at; the whole [node] when null.
     Token? nameToken,
+
+    /// An explicit source range to report at instead of a token.
     SourceRange? sourceRange,
   }) {
     if (parameters == null) return;
