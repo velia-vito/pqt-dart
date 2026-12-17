@@ -9,6 +9,7 @@ import 'package:analyzer/source/source_range.dart';
 
 import '../config.dart';
 import '../pqt_config_access.dart';
+import 'function_scope.dart';
 
 /// Reports functions whose total formal-parameter count — required, optional
 /// positional, and named — exceeds the configured limit
@@ -26,7 +27,7 @@ class ArgumentCountRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_argument_count',
-    'Function declares {0} parameters, exceeding the limit of {1}.',
+    '{0} declares {1} parameters, exceeding the limit of {2}.',
     correctionMessage:
         'Group related parameters into a parameter object, or split the '
         'function.',
@@ -65,7 +66,7 @@ class ArgumentCountRule extends AnalysisRule {
       return;
     }
     final limit = config.limit('argument_count')!;
-    final visitor = _Visitor(this, limit);
+    final visitor = _Visitor(this, limit, context);
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);
     registry.addConstructorDeclaration(this, visitor);
@@ -81,13 +82,20 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// The maximum number of parameters allowed per function.
   final int limit;
 
-  /// Binds the owning rule and the limit this visitor checks against.
+  /// The analysis context providing the current compilation unit.
+  final RuleContext _context;
+
+  /// Binds the owning rule, the limit this visitor checks against, and
+  /// the analysis context for one measurement pass.
   _Visitor(
     /// The rule instance whose diagnostics are reported.
     this.rule,
 
     /// The maximum number of parameters allowed per function.
     this.limit,
+
+    /// The analysis context providing the current compilation unit.
+    this._context,
   );
 
   /// Counts a function declaration's parameters against the limit.
@@ -96,7 +104,7 @@ class _Visitor extends SimpleAstVisitor<void> {
     /// The visited function declaration.
     FunctionDeclaration node,
   ) {
-    _measure(node.functionExpression.parameters, nameToken: node.name);
+    _measure(node, node.functionExpression.parameters, nameToken: node.name);
   }
 
   /// Counts a method declaration's parameters against the limit.
@@ -105,7 +113,7 @@ class _Visitor extends SimpleAstVisitor<void> {
     /// The visited method declaration.
     MethodDeclaration node,
   ) {
-    _measure(node.parameters, nameToken: node.name);
+    _measure(node, node.parameters, nameToken: node.name);
   }
 
   /// Counts a constructor declaration's parameters against the limit.
@@ -118,7 +126,7 @@ class _Visitor extends SimpleAstVisitor<void> {
     // `errorRange` spans the constructor's name portion -- the class name
     // when unnamed, the full `Class.name` when named -- so the diagnostic
     // always starts at the class name.
-    _measure(node.parameters, sourceRange: node.errorRange);
+    _measure(node, node.parameters, sourceRange: node.errorRange);
   }
 
   /// Counts a function expression's parameters against the limit.
@@ -140,12 +148,23 @@ class _Visitor extends SimpleAstVisitor<void> {
     if (parameters == null) return;
     final count = parameters.parameters.length;
     if (count > limit) {
-      rule.reportAtNode(node, arguments: [count, limit]);
+      final unit = _context.currentUnit?.unit ?? _context.definingUnit.unit;
+      rule.reportAtNode(
+        node,
+        arguments: [functionEntityName(node, unit.lineInfo), count, limit],
+      );
     }
   }
 
   /// Reports the function when its parameter list exceeds the limit.
+  ///
+  /// [owner] names the measured function in the diagnostic; it is never
+  /// a reporting anchor — the anchors stay [parameters], [nameToken] or
+  /// [sourceRange] as before.
   void _measure(
+    /// The declaration or expression whose name labels the diagnostic.
+    AstNode owner,
+
     /// The parameter list to measure.
     FormalParameterList? parameters, {
 
@@ -161,12 +180,17 @@ class _Visitor extends SimpleAstVisitor<void> {
     if (parameters == null) return;
     final count = parameters.parameters.length;
     if (count <= limit) return;
+    final unit = _context.currentUnit?.unit ?? _context.definingUnit.unit;
+    final entityName = functionEntityName(owner, unit.lineInfo);
     if (sourceRange != null) {
-      rule.reportAtSourceRange(sourceRange, arguments: [count, limit]);
+      rule.reportAtSourceRange(
+        sourceRange,
+        arguments: [entityName, count, limit],
+      );
     } else if (nameToken != null && !nameToken.isSynthetic) {
-      rule.reportAtToken(nameToken, arguments: [count, limit]);
+      rule.reportAtToken(nameToken, arguments: [entityName, count, limit]);
     } else {
-      rule.reportAtNode(parameters, arguments: [count, limit]);
+      rule.reportAtNode(parameters, arguments: [entityName, count, limit]);
     }
   }
 }

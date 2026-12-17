@@ -35,7 +35,7 @@ class StatementCountRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_statement_count',
-    'Function has {0} statements, exceeding the limit of {1}.',
+    '{0} has {1} statements, exceeding the limit of {2}.',
     correctionMessage: 'Split the function into smaller ones.',
     severity: DiagnosticSeverity.WARNING,
   );
@@ -70,7 +70,7 @@ class StatementCountRule extends AnalysisRule {
       return;
     }
     final limit = config.limit('statement_count')!;
-    final visitor = _Visitor(this, limit);
+    final visitor = _Visitor(this, limit, context);
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);
     registry.addConstructorDeclaration(this, visitor);
@@ -86,6 +86,9 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// The maximum statement count allowed before reporting.
   final int limit;
 
+  /// The analysis context providing the current compilation unit.
+  final RuleContext _context;
+
   /// Creates the visitor.
   _Visitor(
     /// The rule used to report violations.
@@ -93,6 +96,9 @@ class _Visitor extends SimpleAstVisitor<void> {
 
     /// The maximum statement count allowed.
     this.limit,
+
+    /// The analysis context providing the current compilation unit.
+    this._context,
   );
 
   /// Reports function declarations whose bodies exceed the limit.
@@ -153,12 +159,17 @@ class _Visitor extends SimpleAstVisitor<void> {
     if (body == null) return;
     final count = _Counter().run(body);
     if (count > limit) {
+      final unit = _context.currentUnit?.unit ?? _context.definingUnit.unit;
+      final entityName = functionEntityName(node, unit.lineInfo);
       if (sourceRange != null) {
-        rule.reportAtSourceRange(sourceRange, arguments: [count, limit]);
+        rule.reportAtSourceRange(
+          sourceRange,
+          arguments: [entityName, count, limit],
+        );
       } else if (nameToken != null && !nameToken.isSynthetic) {
-        rule.reportAtToken(nameToken, arguments: [count, limit]);
+        rule.reportAtToken(nameToken, arguments: [entityName, count, limit]);
       } else {
-        rule.reportAtNode(node, arguments: [count, limit]);
+        rule.reportAtNode(node, arguments: [entityName, count, limit]);
       }
     }
   }

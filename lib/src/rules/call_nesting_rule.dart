@@ -35,7 +35,7 @@ class CallNestingRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_call_nesting',
-    'Call nesting depth {0} exceeds the limit of {1}.',
+    '{0} has a call nesting depth of {1}, exceeding the limit of {2}.',
     correctionMessage: 'Flatten the call chain into intermediate variables.',
     severity: DiagnosticSeverity.WARNING,
   );
@@ -71,7 +71,7 @@ class CallNestingRule extends AnalysisRule {
       return;
     }
     final limit = config.limit('call_nesting')!;
-    final visitor = _Visitor(this, limit);
+    final visitor = _Visitor(this, limit, context);
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);
     registry.addConstructorDeclaration(this, visitor);
@@ -88,13 +88,20 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// Maximum allowed call-argument nesting depth.
   final int limit;
 
-  /// Binds the reporting [rule] and the depth [limit].
+  /// The analysis context providing the current compilation unit.
+  final RuleContext _context;
+
+  /// Binds the reporting [rule], the depth [limit], and the analysis
+  /// context for one measurement pass.
   _Visitor(
     /// The rule that reports violations.
     this.rule,
 
     /// Maximum allowed call-argument nesting depth.
     this.limit,
+
+    /// The analysis context providing the current compilation unit.
+    this._context,
   );
 
   /// Measures [node] as a top-level function declaration.
@@ -157,12 +164,17 @@ class _Visitor extends SimpleAstVisitor<void> {
     if (body == null) return;
     final depth = _Depths().run(body);
     if (depth > limit) {
+      final unit = _context.currentUnit?.unit ?? _context.definingUnit.unit;
+      final entityName = functionEntityName(node, unit.lineInfo);
       if (sourceRange != null) {
-        rule.reportAtSourceRange(sourceRange, arguments: [depth, limit]);
+        rule.reportAtSourceRange(
+          sourceRange,
+          arguments: [entityName, depth, limit],
+        );
       } else if (nameToken != null && !nameToken.isSynthetic) {
-        rule.reportAtToken(nameToken, arguments: [depth, limit]);
+        rule.reportAtToken(nameToken, arguments: [entityName, depth, limit]);
       } else {
-        rule.reportAtNode(node, arguments: [depth, limit]);
+        rule.reportAtNode(node, arguments: [entityName, depth, limit]);
       }
     }
   }

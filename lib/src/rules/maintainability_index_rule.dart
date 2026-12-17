@@ -47,7 +47,7 @@ class MaintainabilityIndexRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_maintainability_index',
-    'Maintainability index {0} is below the limit of {1}.',
+    '{0} has a maintainability index of {1}, below the limit of {2}.',
     correctionMessage: 'Split the function or reduce its size and complexity.',
     severity: DiagnosticSeverity.WARNING,
   );
@@ -191,18 +191,22 @@ class _Visitor extends SimpleAstVisitor<void> {
     final sloc = codeLineCount(node, unit);
     final index = _maintainabilityIndex(volume, complexity, sloc);
     if (index < limit) {
+      final entityName = functionEntityName(node, unit.lineInfo);
       if (sourceRange != null) {
         rule.reportAtSourceRange(
           sourceRange,
-          arguments: [index.toStringAsFixed(2), limit],
+          arguments: [entityName, index.toStringAsFixed(2), limit],
         );
       } else if (nameToken != null && !nameToken.isSynthetic) {
         rule.reportAtToken(
           nameToken,
-          arguments: [index.toStringAsFixed(2), limit],
+          arguments: [entityName, index.toStringAsFixed(2), limit],
         );
       } else {
-        rule.reportAtNode(node, arguments: [index.toStringAsFixed(2), limit]);
+        rule.reportAtNode(
+          node,
+          arguments: [entityName, index.toStringAsFixed(2), limit],
+        );
       }
     }
   }

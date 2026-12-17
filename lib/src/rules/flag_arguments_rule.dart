@@ -46,7 +46,7 @@ class FlagArgumentsRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_flag_arguments',
-    'Function has {0} boolean parameters, exceeding the limit of {1}.',
+    '{0} has {1} boolean parameters, exceeding the limit of {2}.',
     correctionMessage:
         'Pass fewer boolean flags; consider an enum or separate '
         'functions.',
@@ -83,7 +83,7 @@ class FlagArgumentsRule extends AnalysisRule {
       return;
     }
     final limit = config.limit('flag_arguments')!;
-    final visitor = _Visitor(this, limit);
+    final visitor = _Visitor(this, limit, context);
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);
     registry.addConstructorDeclaration(this, visitor);
@@ -99,13 +99,20 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// The maximum number of boolean parameters allowed per function.
   final int limit;
 
-  /// Binds the owning rule and the limit this visitor checks against.
+  /// The analysis context providing the current compilation unit.
+  final RuleContext _context;
+
+  /// Binds the owning rule, the limit this visitor checks against, and
+  /// the analysis context for one measurement pass.
   _Visitor(
     /// The rule whose diagnostics are reported.
     this.rule,
 
     /// The maximum number of boolean parameters allowed per function.
     this.limit,
+
+    /// The analysis context providing the current compilation unit.
+    this._context,
   );
 
   /// Counts a top-level function's boolean parameters.
@@ -171,12 +178,17 @@ class _Visitor extends SimpleAstVisitor<void> {
       if (type != null && type.isDartCoreBool) count++;
     }
     if (count <= limit) return;
+    final unit = _context.currentUnit?.unit ?? _context.definingUnit.unit;
+    final entityName = functionEntityName(node, unit.lineInfo);
     if (sourceRange != null) {
-      rule.reportAtSourceRange(sourceRange, arguments: [count, limit]);
+      rule.reportAtSourceRange(
+        sourceRange,
+        arguments: [entityName, count, limit],
+      );
     } else if (nameToken != null && !nameToken.isSynthetic) {
-      rule.reportAtToken(nameToken, arguments: [count, limit]);
+      rule.reportAtToken(nameToken, arguments: [entityName, count, limit]);
     } else {
-      rule.reportAtNode(node, arguments: [count, limit]);
+      rule.reportAtNode(node, arguments: [entityName, count, limit]);
     }
   }
 }

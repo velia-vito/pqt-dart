@@ -63,8 +63,8 @@ class SwallowedErrorsRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_swallowed_errors',
-    'Function has {0} catch clauses that swallow the exception, exceeding '
-        'the limit of {1}.',
+    '{0} has {1} catch clauses that swallow the exception, exceeding '
+        'the limit of {2}.',
     correctionMessage:
         'Use, log or rethrow the caught exception instead of swallowing it.',
     severity: DiagnosticSeverity.WARNING,
@@ -102,7 +102,7 @@ class SwallowedErrorsRule extends AnalysisRule {
       return;
     }
     final limit = config.limit('swallowed_errors')!;
-    final visitor = _Visitor(this, limit);
+    final visitor = _Visitor(this, limit, context);
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);
     registry.addConstructorDeclaration(this, visitor);
@@ -118,13 +118,20 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// Maximum number of swallowed exceptions tolerated before reporting.
   final int limit;
 
-  /// Binds the reporting [rule] and the [limit] to check against.
+  /// The analysis context providing the current compilation unit.
+  final RuleContext _context;
+
+  /// Binds the reporting [rule], the [limit] to check against, and the
+  /// analysis context for one measurement pass.
   _Visitor(
     /// The rule that receives the finding when the limit is exceeded.
     this.rule,
 
     /// Maximum number of swallowed exceptions tolerated before reporting.
     this.limit,
+
+    /// The analysis context providing the current compilation unit.
+    this._context,
   );
 
   /// Measures swallowed exceptions inside the function/method/constructor body.
@@ -181,12 +188,17 @@ class _Visitor extends SimpleAstVisitor<void> {
       });
     }
     if (count <= limit) return;
+    final unit = _context.currentUnit?.unit ?? _context.definingUnit.unit;
+    final entityName = functionEntityName(scope, unit.lineInfo);
     if (sourceRange != null) {
-      rule.reportAtSourceRange(sourceRange, arguments: [count, limit]);
+      rule.reportAtSourceRange(
+        sourceRange,
+        arguments: [entityName, count, limit],
+      );
     } else if (nameToken != null && !nameToken.isSynthetic) {
-      rule.reportAtToken(nameToken, arguments: [count, limit]);
+      rule.reportAtToken(nameToken, arguments: [entityName, count, limit]);
     } else {
-      rule.reportAtNode(scope, arguments: [count, limit]);
+      rule.reportAtNode(scope, arguments: [entityName, count, limit]);
     }
   }
 

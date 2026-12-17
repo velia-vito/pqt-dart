@@ -39,7 +39,7 @@ class CognitiveComplexityRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_cognitive_complexity',
-    'Cognitive complexity {0} exceeds the limit of {1}.',
+    '{0} has a cognitive complexity of {1}, exceeding the limit of {2}.',
     correctionMessage:
         'Split the function into smaller ones, or flatten its control flow.',
     severity: DiagnosticSeverity.WARNING,
@@ -76,7 +76,7 @@ class CognitiveComplexityRule extends AnalysisRule {
       return;
     }
     final limit = config.limit('cognitive')!;
-    final visitor = _Visitor(this, limit);
+    final visitor = _Visitor(this, limit, context);
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);
     registry.addConstructorDeclaration(this, visitor);
@@ -92,13 +92,20 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// The maximum allowed cognitive complexity.
   final int limit;
 
-  /// Binds the reporting [rule] and the [limit] to score against.
+  /// The analysis context providing the current compilation unit.
+  final RuleContext _context;
+
+  /// Binds the reporting [rule], the [limit] to score against, and the
+  /// analysis context for one measurement pass.
   _Visitor(
     /// The rule that reports the diagnostics.
     this.rule,
 
     /// The maximum allowed cognitive complexity.
     this.limit,
+
+    /// The analysis context providing the current compilation unit.
+    this._context,
   );
 
   /// Scores a [FunctionDeclaration] against the complexity limit.
@@ -168,12 +175,17 @@ class _Visitor extends SimpleAstVisitor<void> {
     final scorer = _Scorer(selfElement);
     final score = scorer.run(body);
     if (score > limit) {
+      final unit = _context.currentUnit?.unit ?? _context.definingUnit.unit;
+      final entityName = functionEntityName(node, unit.lineInfo);
       if (sourceRange != null) {
-        rule.reportAtSourceRange(sourceRange, arguments: [score, limit]);
+        rule.reportAtSourceRange(
+          sourceRange,
+          arguments: [entityName, score, limit],
+        );
       } else if (nameToken != null && !nameToken.isSynthetic) {
-        rule.reportAtToken(nameToken, arguments: [score, limit]);
+        rule.reportAtToken(nameToken, arguments: [entityName, score, limit]);
       } else {
-        rule.reportAtNode(node, arguments: [score, limit]);
+        rule.reportAtNode(node, arguments: [entityName, score, limit]);
       }
     }
   }

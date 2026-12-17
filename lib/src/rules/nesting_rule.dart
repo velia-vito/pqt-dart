@@ -34,7 +34,7 @@ class NestingRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_nesting',
-    'Control-flow nesting depth {0} exceeds the limit of {1}.',
+    '{0} has a control-flow nesting depth of {1}, exceeding the limit of {2}.',
     correctionMessage: 'Extract the deeply nested code into its own function.',
     severity: DiagnosticSeverity.WARNING,
   );
@@ -71,7 +71,7 @@ class NestingRule extends AnalysisRule {
       return;
     }
     final limit = config.limit('nesting')!;
-    final visitor = _Visitor(this, limit);
+    final visitor = _Visitor(this, limit, context);
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);
     registry.addConstructorDeclaration(this, visitor);
@@ -88,13 +88,20 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// The maximum allowed nesting depth.
   final int limit;
 
-  /// Binds the reporting rule and the configured limit for one pass.
+  /// The analysis context providing the current compilation unit.
+  final RuleContext _context;
+
+  /// Binds the reporting rule, the configured limit for one pass, and
+  /// the analysis context for one measurement pass.
   _Visitor(
     /// The rule used to report over-limit nesting.
     this.rule,
 
     /// The maximum allowed nesting depth.
     this.limit,
+
+    /// The analysis context providing the current compilation unit.
+    this._context,
   );
 
   /// Checks a named function declaration's body against the limit.
@@ -157,12 +164,17 @@ class _Visitor extends SimpleAstVisitor<void> {
     if (body == null) return;
     final depth = _DepthWalker().run(body);
     if (depth > limit) {
+      final unit = _context.currentUnit?.unit ?? _context.definingUnit.unit;
+      final entityName = functionEntityName(node, unit.lineInfo);
       if (sourceRange != null) {
-        rule.reportAtSourceRange(sourceRange, arguments: [depth, limit]);
+        rule.reportAtSourceRange(
+          sourceRange,
+          arguments: [entityName, depth, limit],
+        );
       } else if (nameToken != null && !nameToken.isSynthetic) {
-        rule.reportAtToken(nameToken, arguments: [depth, limit]);
+        rule.reportAtToken(nameToken, arguments: [entityName, depth, limit]);
       } else {
-        rule.reportAtNode(node, arguments: [depth, limit]);
+        rule.reportAtNode(node, arguments: [entityName, depth, limit]);
       }
     }
   }
