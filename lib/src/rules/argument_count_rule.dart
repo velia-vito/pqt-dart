@@ -19,6 +19,10 @@ import 'function_scope.dart';
 /// setter's single value parameter sits exactly at any limit ≥ 1. Nested
 /// named functions are measured independently.
 ///
+/// `@override` members are EXEMPT (T8-B3 adjudication): an override's
+/// parameter list is dictated by the base-class signature, so gating it
+/// would demand an API change the override cannot make on its own.
+///
 /// Parameter lists never fold into an enclosing function, so EVERY function
 /// expression is gated on its own parameters, wherever it appears — unlike
 /// the other function gates, no standalone-only restriction applies. The
@@ -160,7 +164,8 @@ class _Visitor extends SimpleAstVisitor<void> {
   ///
   /// [owner] names the measured function in the diagnostic; it is never
   /// a reporting anchor — the anchors stay [parameters], [nameToken] or
-  /// [sourceRange] as before.
+  /// [sourceRange] as before. An `@override`-annotated [owner] is exempt:
+  /// its parameter list is pinned by the overridden declaration.
   void _measure(
     /// The declaration or expression whose name labels the diagnostic.
     AstNode owner,
@@ -178,6 +183,11 @@ class _Visitor extends SimpleAstVisitor<void> {
     // projection; valid code always has a list, so a null means malformed
     // source and there is nothing to measure.
     if (parameters == null) return;
+    // @override exemption (T8-B3): see [_hasOverrideAnnotation] — the
+    // parameter list of an overriding member is dictated by the
+    // base-class signature, so it is not a local API decision this gate
+    // could push back on.
+    if (_hasOverrideAnnotation(owner)) return;
     final count = parameters.parameters.length;
     if (count <= limit) return;
     final unit = _context.currentUnit?.unit ?? _context.definingUnit.unit;
@@ -193,4 +203,20 @@ class _Visitor extends SimpleAstVisitor<void> {
       rule.reportAtNode(parameters, arguments: [entityName, count, limit]);
     }
   }
+}
+
+/// Whether [node] carries an `@override` annotation. An overriding
+/// member's parameter list is dictated by the base-class signature, so
+/// the gate exempts it (T8-B3 adjudication). Matched by the annotation's
+/// name, which covers `@override` and `@meta.override`;
+/// FunctionExpressions carry no metadata, so closures need no check.
+bool _hasOverrideAnnotation(
+  /// The declaration to test.
+  AstNode node,
+) {
+  if (node is! AnnotatedNode) return false;
+  for (final annotation in node.metadata) {
+    if (annotation.name.name == 'override') return true;
+  }
+  return false;
 }

@@ -30,11 +30,27 @@ import 'function_scope.dart';
 ///   inside a named function declaration — are measured on their own; the
 ///   diagnostic points at the whole expression.
 /// * Operands are identifiers, literals (int, double, hexadecimal, string)
-///   and the `true`/`false`/`null` keywords; every other token is an
-///   operator.
-/// * With N = N1 + N2 (total operator and operand occurrences) and n =
-///   distinct operator lexemes + distinct operand lexemes, the volume is
-///   V = N * log2(n); V is 0 when n = 0.
+///   and the `true`/`false`/`null` keywords. Operators are TRUE operators
+///   only — the explicit set in `function_metrics.dart`'s `_operatorTypes`
+///   (arithmetic, relational, equality, logical, bitwise, shift,
+///   assignment and compound-assignment operators, `!`, `++`/`--`, `?`,
+///   `??`/`??=`, `?.`, `is`/`as`, `[]=`, cascade `..`/`?..` and spread
+///   `...`/`...?`). Everything else — punctuation/delimiters, `=>`, `[]`
+///   indexing, string-interpolation markers and non-operator keywords —
+///   counts toward N only, keeping unskippable syntax out of n.
+///   (T8-B3 doc refresh: this bullet previously claimed "every other
+///   token is an operator"; the PINNED definition in
+///   `function_metrics.dart`'s `halsteadVolume` doc governs. Adjudicated:
+///   type names are identifiers, hence operand lexemes — in
+///   `int f(int a) => a + b;` only `+` is an operator. Adjudicated and
+///   DECLINED: counting `?.` as anything other than the scanner's single
+///   QUESTION_PERIOD token — it stands as one operator lexeme, with no
+///   special-casing.)
+/// * N counts EVERY token occurrence of the stream (comments, synthetic
+///   tokens and nested named declarations excluded); n is the number of
+///   distinct operand lexemes plus distinct operator lexemes. The volume
+///   is V = N * log2(n); V is 0 when n = 0. (T8-B3: the N clause
+///   previously read "N1 + N2, total operator and operand occurrences".)
 ///
 /// The computation lives in `lib/src/support/function_metrics.dart`
 /// (shared with the maintainability index — single source of truth).

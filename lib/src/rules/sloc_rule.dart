@@ -106,9 +106,15 @@ class _Visitor extends SimpleAstVisitor<void> {
       if (token.type == TokenType.EOF) break;
       // Comments are not part of the main token chain; the guards keep
       // the walk exact even if that ever changes, and skip synthetic
-      // tokens (no source position).
+      // tokens (no source position). Zero-length tokens are skipped too
+      // (T8-B3 hardening): error-tolerant recovery puts them in the
+      // chain — probe evidence: `part of;` yields a zero-length STRING,
+      // an unterminated string a zero-length SEMICOLON, a lone `@` a
+      // zero-length IDENTIFIER — and for one of those the `token.end - 1`
+      // below points BACKWARDS (end == offset), leaving the line range
+      // empty or misattributed.
       if (token is CommentToken) continue;
-      if (token.offset < 0) continue;
+      if (token.offset < 0 || token.length == 0) continue;
       anchor ??= token;
       final startLine = lineInfo.getLocation(token.offset).lineNumber;
       final endLine = lineInfo.getLocation(token.end - 1).lineNumber;

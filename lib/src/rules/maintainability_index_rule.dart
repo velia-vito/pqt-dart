@@ -27,7 +27,11 @@ import 'function_scope.dart';
 /// * V — Halstead volume of the declaration (tokenization shared with
 ///   `pqt_halstead_volume`).
 /// * G — cyclomatic complexity of the body (increments shared with
-///   `pqt_cyclomatic_complexity`).
+///   `pqt_cyclomatic_complexity`). Adjudicated (T8-B3): a `catch (_)`
+///   wildcard clause is NOT special-cased in G — it adds its per-clause
+///   increment like any other catch clause. Whether such a clause
+///   SWALLOWS is pqt_swallowed_errors' separate question, recorded in
+///   that rule's doc (a distinct adjudication, not a copy).
 /// * S — lines of code in the declaration's span (`pqt_sloc` semantics:
 ///   lines occupied by code tokens; nested named declarations excluded
 ///   like V and G).
@@ -178,11 +182,17 @@ class _Visitor extends SimpleAstVisitor<void> {
     SourceRange? sourceRange,
   }) {
     // Defensive: on analyzer 14.7.0 even bodyless forms carry a
-    // non-null (empty) body, so this never triggers in practice — it
-    // guards the formula against a null body.
+    // non-null (empty) body, so this null guard never triggers — but
+    // an EMPTY body is exactly the shape that makes the volume guard
+    // below reachable (T8-B3 adjudication): a declaration whose token
+    // stream carries at most one distinct operand lexeme — e.g.
+    // `void f() {}`, whose only operand is its own name — gives n <= 1,
+    // hence V = N * log2(n) = 0 (V is 0 outright when n = 0).
     if (body == null) return;
     final volume = halsteadVolume(node);
-    if (volume <= 0) return; // ln(V) undefined; unreachable in practice.
+    // Reachable via an empty body (n <= 1; see above): ln(V) is
+    // undefined at V = 0, so the formula skips such declarations.
+    if (volume <= 0) return;
     // currentUnit is a RuleContextUnit wrapper; the CompilationUnit (and
     // with it the line map) hangs off `.unit`.
     final unit = _context.currentUnit?.unit;

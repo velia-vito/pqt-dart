@@ -1,3 +1,4 @@
+import 'package:analyzer/error/error.dart';
 import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
 import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 import 'package:pqt_dart/src/config.dart';
@@ -166,5 +167,29 @@ c''';
     _useRule(SlocRule(slocConfigDisabled()));
     final lines = List.generate(50, (i) => 'void f$i() {}').join('\n');
     await assertNoDiagnostics('$lines\n');
+  }
+
+  // ---------------------------------------------------------------------
+  // T8-B3: zero-length recovery tokens.
+  // ---------------------------------------------------------------------
+
+  void test_zero_length_recovery_token_keeps_count_and_anchor() async {
+    // Error-tolerant recovery puts zero-length tokens in the chain
+    // (`part of;` recovers with a zero-length STRING at offset 7; probe
+    // evidence). The count guard skips them: their `end - 1` points
+    // backwards, so the line range would be empty or misattributed.
+    // The parse error is expected; the sloc count must stay at the two
+    // true code lines (message-pinned) and the diagnostic must anchor
+    // at the first code token.
+    _useLimit(1);
+    final source = 'part of;\nvoid b() {}\n';
+    await assertDiagnostics(source, [
+      error(errorCodeByUniqueName('expected_string_literal')!, 7, 1),
+      lint(
+        source.indexOf('part'),
+        'part'.length,
+        messageContainsAll: ['has 2 lines of code, exceeding the limit of 1.'],
+      ),
+    ]);
   }
 }

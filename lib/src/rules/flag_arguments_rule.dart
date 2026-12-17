@@ -35,6 +35,11 @@ import 'function_scope.dart';
 /// parameters do NOT count toward the enclosing declaration either
 /// (locked by test_nested_closure_folds_away).
 ///
+/// `@override` members are EXEMPT (T8-B3 adjudication): an override's
+/// parameter list is dictated by the base-class signature, so gating
+/// which bools it carries would demand an API change the override
+/// cannot make on its own.
+
 /// The standard lint `avoid_positional_boolean_parameters` covers
 /// positional bools only; this gate adds named parameters and a count
 /// limit (README notes the official lint).
@@ -157,7 +162,9 @@ class _Visitor extends SimpleAstVisitor<void> {
   }
 
   /// Counts the boolean-typed parameters of [parameters] and reports the
-  /// owning declaration when the count exceeds the limit.
+  /// owning declaration when the count exceeds the limit. An
+  /// `@override`-annotated [node] is exempt: its parameter list is pinned
+  /// by the overridden declaration.
   void _measure(
     /// The declaration being measured (the report target).
     AstNode node,
@@ -172,11 +179,12 @@ class _Visitor extends SimpleAstVisitor<void> {
     SourceRange? sourceRange,
   }) {
     if (parameters == null) return;
-    var count = 0;
-    for (final parameter in parameters.parameters) {
-      final type = parameter.declaredFragment?.element.type;
-      if (type != null && type.isDartCoreBool) count++;
-    }
+    // @override exemption (T8-B3): see [_hasOverrideAnnotation] — the
+    // parameter list of an overriding member is dictated by the
+    // base-class signature, so it is not a local API decision this gate
+    // could push back on.
+    if (_hasOverrideAnnotation(node)) return;
+    final count = _countBoolParameters(parameters);
     if (count <= limit) return;
     final unit = _context.currentUnit?.unit ?? _context.definingUnit.unit;
     final entityName = functionEntityName(node, unit.lineInfo);
@@ -191,4 +199,37 @@ class _Visitor extends SimpleAstVisitor<void> {
       rule.reportAtNode(node, arguments: [entityName, count, limit]);
     }
   }
+}
+
+/// Whether [node] carries an `@override` annotation. An overriding
+/// member's parameter list is dictated by the base-class signature, so
+/// the gate exempts it (T8-B3 adjudication). Matched by the annotation's
+/// name, which covers `@override` and `@meta.override`;
+/// FunctionExpressions carry no metadata, so closures need no check.
+bool _hasOverrideAnnotation(
+  /// The declaration to test.
+  AstNode node,
+) {
+  if (node is! AnnotatedNode) return false;
+  for (final annotation in node.metadata) {
+    if (annotation.name.name == 'override') return true;
+  }
+  return false;
+}
+
+/// Counts the boolean-typed parameters of [parameters] — the gate's
+/// measured quantity. Extracted from `_measure` (T8-B3 dogfood
+/// self-fix): the exemption branch of T8-B3 item 1 pushed `_measure`
+/// past the project's own halstead/cyclomatic limits, and the loop is
+/// the natural split point.
+int _countBoolParameters(
+  /// The parameter list to scan.
+  FormalParameterList parameters,
+) {
+  var count = 0;
+  for (final parameter in parameters.parameters) {
+    final type = parameter.declaredFragment?.element.type;
+    if (type != null && type.isDartCoreBool) count++;
+  }
+  return count;
 }

@@ -30,7 +30,7 @@ class PqtConfigException implements Exception {
 ///     limit: 20
 ///   doc_comment:    # accepts: enabled, check_private (bool)
 ///     check_private: false
-///   duplication:    # accepts: enabled, limit_percent ([0,100]), min_tokens (positive int)
+///   duplication:    # accepts: enabled, limit_percent ([0,100]), min_tokens (int >= 2)
 ///     limit_percent: 2.5
 ///     min_tokens: 70
 /// ```
@@ -48,9 +48,11 @@ class PqtConfigException implements Exception {
 ///
 /// Numeric gates fire when the metric EXCEEDS the limit — except
 /// `maintainability_index`, where a high index is good and the gate fires
-/// BELOW the limit (default 40). `await_in_loop` and `swallowed_errors`
-/// additionally accept `limit: 0` (fire on any occurrence); every other
-/// numeric gate requires a positive limit.
+/// BELOW the limit (default 40; validated to [1, 100] — the index itself
+/// runs from 0 to 100, so a higher limit could never fire).
+/// `await_in_loop`, `flag_arguments` and `swallowed_errors` additionally
+/// accept `limit: 0` (fire on any occurrence); every other numeric gate
+/// requires a positive limit.
 class PqtConfig {
   /// Every known gate name.
   static const Set<String> gateNames = <String>{
@@ -144,7 +146,8 @@ class PqtConfig {
   /// Duplicated-token share ceiling (percent, [0, 100]); default 5.0.
   num get duplicationLimitPercent => _data.duplicationLimitPercent;
 
-  /// Minimum token count for a duplicated-block report; default 50.
+  /// Minimum token count for a duplicated-block report; default 50,
+  /// validated to be at least 2 (a 1-token window is degenerate).
   int get duplicationMinTokens => _data.duplicationMinTokens;
 
   /// Whether private/local named functions require doc comments.
@@ -257,6 +260,7 @@ const Map<String, int> _defaultLimits = <String, int>{
 /// requires a positive limit.
 const Set<String> _zeroAllowedGates = <String>{
   'await_in_loop',
+  'flag_arguments',
   'swallowed_errors',
 };
 
@@ -442,9 +446,13 @@ void _applySpecKey(
       }
       values.enabled = value;
     case 'limit':
-      values.limit = _zeroAllowedGates.contains(gate)
-          ? _nonNegativeInt(value, 'gates.$gate.limit', where)
-          : _positiveInt(value, 'gates.$gate.limit', where);
+      values.limit = switch (gate) {
+        'maintainability_index' => _maintainabilityLimit(value, where),
+        _ =>
+          _zeroAllowedGates.contains(gate)
+              ? _nonNegativeInt(value, 'gates.$gate.limit', where)
+              : _positiveInt(value, 'gates.$gate.limit', where),
+      };
     case 'check_private':
       if (value is! bool) {
         throw PqtConfigException(
@@ -455,7 +463,7 @@ void _applySpecKey(
     case 'limit_percent':
       values.percent = _percent(value, where);
     case 'min_tokens':
-      values.minTokens = _positiveInt(value, 'gates.$gate.min_tokens', where);
+      values.minTokens = _minTokensInt(value, where);
   }
 }
 
@@ -539,6 +547,51 @@ num _percent(
     throw PqtConfigException(
       'gates.duplication.limit_percent in $where must be within [0, 100] '
       '(got $value)',
+    );
+  }
+  return value;
+}
+
+/// Validates the maintainability-index limit: a positive integer no
+/// greater than 100. The index runs from 0 to 100 and the gate fires
+/// BELOW the limit, so a limit above 100 could never fire (T8-B3).
+int _maintainabilityLimit(
+  /// The raw value to validate.
+  dynamic value,
+
+  /// Source name used in error messages.
+  String where,
+) {
+  if (value is! int || value <= 0) {
+    throw PqtConfigException(
+      'gates.maintainability_index.limit in $where must be a positive '
+      'integer',
+    );
+  }
+  if (value > 100) {
+    throw PqtConfigException(
+      'gates.maintainability_index.limit in $where must be at most 100 '
+      '(the index runs from 0 to 100; got $value)',
+    );
+  }
+  return value;
+}
+
+/// Validates `duplication.min_tokens`: an integer of at least 2. The
+/// value is the fingerprint's k-gram window size; a 1-token window would
+/// make every token shared between two files a "duplicate", so 1 is
+/// degenerate (T8-B3 floor — master plan asked "min_tokens: 1 sane?").
+int _minTokensInt(
+  /// The raw value to validate.
+  dynamic value,
+
+  /// Source name used in error messages.
+  String where,
+) {
+  if (value is! int || value < 2) {
+    throw PqtConfigException(
+      'gates.duplication.min_tokens in $where must be at least 2 '
+      '(a 1-token window makes every shared token a duplicate)',
     );
   }
   return value;

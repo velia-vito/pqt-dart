@@ -428,4 +428,98 @@ void main() {
 ''';
     await assertNoDiagnostics(source);
   }
+
+  // ---------------------------------------------------------------------
+  // T8-B3 gap fixes: enum privacy, multi-variable lists, annotated local
+  // functions, unnamed extensions, ignore-in-gap allowance.
+  // ---------------------------------------------------------------------
+
+  void test_public_enum_member_of_private_enum_violates() async {
+    // Gap fix: members hang off an EnumBody, so the owner-privacy check
+    // must look through it — a public-named constant of a private enum
+    // is private API. The enum itself is documented to isolate the
+    // constant as the only report target.
+    final source = '''
+/// The enum.
+enum _E { a }
+
+void main() {
+  _E.a;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('{ a }') + 2, 'a'.length),
+    ]);
+  }
+
+  void
+  test_variable_list_with_private_member_violates_at_first_variable() async {
+    // Gap fix: ANY private variable makes the list private API (the doc
+    // covers the whole list); the report names the first variable.
+    final source = '''
+int visible = 1, _hidden = 2;
+
+void main() {
+  visible;
+  _hidden;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('visible'), 'visible'.length),
+    ]);
+  }
+
+  void test_annotated_local_function_with_doc_is_clean() async {
+    // Gap fix: the doc comment of an annotated local function attaches
+    // to the annotation's '@' token, not to the code token behind the
+    // metadata; scanning the chain from the code token missed the doc
+    // and false-fired.
+    await assertNoDiagnostics('''
+class Ann {
+  const Ann();
+}
+
+void outer() {
+  /// Doc.
+  @Ann()
+  void inner() {}
+  inner();
+}
+''');
+  }
+
+  void test_unnamed_extension_member_violates() async {
+    // Gap fix: an unnamed extension has no public name, so its members
+    // are private API even when their names are public. The extension
+    // itself is documented to isolate the member as the only target.
+    final source = '''
+/// Extends int.
+extension on int {
+  int doubled() => this * 2;
+}
+
+void main() {
+  (1).doubled();
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('doubled'), 'doubled'.length),
+    ]);
+  }
+
+  void test_ignore_comment_between_doc_and_declaration_is_allowed() async {
+    // Ignore-in-gap allowance: an `// ignore:` directive between doc and
+    // declaration does not break adjacency. The directive names an
+    // UNRELATED code on purpose: the analyzer's own suppression of
+    // pqt_doc_comment would otherwise mask the rule-level behaviour.
+    await assertNoDiagnostics('''
+/// Doc.
+// ignore: unrelated_lint
+void _helper() {}
+
+void main() {
+  _helper();
+}
+''');
+  }
 }

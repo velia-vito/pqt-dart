@@ -13,16 +13,22 @@ import '../pqt_config_access.dart';
 /// Reports an unusable `pqt_dart.yaml` as a diagnostic.
 ///
 /// The plugin cannot print, so config validation errors surface here (PLAN
-/// Phase 2: "validation errors surface as diagnostics"): one WARNING per
-/// analyzed file of the affected package, at the first code token — or at
-/// offset 0 for a file without code. A missing config file is normal and
-/// stays quiet.
+/// Phase 2: "validation errors surface as diagnostics"): exactly ONE
+/// WARNING per analysis run, at the first code token of the first file the
+/// run reaches — or at offset 0 for a file without code. A missing config
+/// file is normal and stays quiet.
 ///
 /// This is infrastructure, not a quality gate: it is always enabled and
 /// reads no gate configuration — the config it reports on is exactly what
-/// may be broken. Deduplication is structural: a single dedicated rule
-/// reports once per file, so the error never fans out across the gate
-/// rules.
+/// may be broken. Deduplication is structural twice over: a single
+/// dedicated rule keeps the error from fanning out across the gate rules,
+/// and a rule-level latch (T8-B3: the per-file behaviour spammed every
+/// unit of a run) keeps it from repeating per file — the FIRST unit of a
+/// run to reach the error claims the run's report slot; every other unit
+/// stays quiet. A re-analysis of the claiming unit re-reports: the driver
+/// may resolve one unit more than once per run, and a same-unit
+/// suppression would drop the warning entirely. The latch lives on the
+/// rule instance, whose lifetime is one analysis run.
 class ConfigErrorRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -35,6 +41,10 @@ class ConfigErrorRule extends AnalysisRule {
   /// Optional config store override; `null` falls back to the
   /// process-wide store when reporting.
   final ConfigStore? _store;
+
+  /// The unit path that holds this run's report slot (T8-B3 latch),
+  /// or `null` while no unit has reported.
+  String? _reportedUnit;
 
   /// Creates the rule.
   ///
@@ -52,6 +62,23 @@ class ConfigErrorRule extends AnalysisRule {
   @override
   DiagnosticCode get diagnosticCode => code;
 
+  /// Claims this run's report slot for [unitPath] (T8-B3 latch).
+  ///
+  /// The first unit to carry the error claims the slot and reports;
+  /// every OTHER unit of the run is then suppressed -- that is the
+  /// once-per-run behaviour. A re-analysis of the CLAIMING unit
+  /// re-claims and re-reports: the analysis driver may resolve one
+  /// unit more than once per run (probe evidence, T8-B3), and a
+  /// same-unit suppression would drop the warning entirely.
+  bool _claimReportSlot(
+    /// The path of the unit claiming this run's report slot.
+    String unitPath,
+  ) {
+    if (_reportedUnit != null && _reportedUnit != unitPath) return false;
+    _reportedUnit = unitPath;
+    return true;
+  }
+
   @override
   void registerNodeProcessors(
     RuleVisitorRegistry registry,
@@ -62,7 +89,10 @@ class ConfigErrorRule extends AnalysisRule {
 }
 
 /// Visits one compilation unit and reports the package's config error,
-/// if any, at the first code token.
+/// if any, at the first code token — but only while this unit holds the
+/// run's report slot (T8-B3 latch: the first unit carrying the error
+/// wins; other units stay quiet; a re-analysis of the claiming unit
+/// re-reports).
 class _Visitor extends SimpleAstVisitor<void> {
   /// The rule instance whose diagnostics are reported.
   final ConfigErrorRule rule;
@@ -87,8 +117,11 @@ class _Visitor extends SimpleAstVisitor<void> {
     this._store,
   );
 
-  /// Gates this file: reports the package's config error, if any, at the
-  /// first code token (offset 0 for a file without code).
+  /// Gates this file: if the config carries an error AND this unit holds
+  /// (or may claim) the run's report slot, reports at the first code
+  /// token (offset 0 for a file without code). Otherwise stays quiet —
+  /// either the config is healthy, or another unit of this run already
+  /// claimed the slot (T8-B3).
   @override
   void visitCompilationUnit(
     /// The file being analyzed.
@@ -96,6 +129,11 @@ class _Visitor extends SimpleAstVisitor<void> {
   ) {
     final message = pqtConfigResultFor(_context, store: _store).errorMessage;
     if (message == null) return;
+    // Once per run (T8-B3): the first unit carrying the error claims
+    // the report slot; every other unit stays quiet, while a re-analysis
+    // of the claiming unit re-reports. The anchor stays the reporting
+    // unit's first code token.
+    if (!rule._claimReportSlot(_context.definingUnit.file.path)) return;
     // Report at the first code token; a file without code reports at 0.
     Token? anchor;
     for (Token? token = node.beginToken; token != null; token = token.next) {

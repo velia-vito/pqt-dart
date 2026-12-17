@@ -19,7 +19,9 @@ gates:
 
 /// Builds a config that disables the maintainability-index gate. The
 /// [limit] keeps a firing-capable value so the disabled test is not
-/// vacuous (the rule would report everything at that limit if enabled).
+/// vacuous (the rule would report everything at that limit if enabled;
+/// 100 — the maximum legal limit, T8-B3 — fires on EVERY declaration,
+/// since the index is strictly below 100).
 PqtConfig miConfigDisabled(int limit) => PqtConfig.parseYaml('''
 gates:
   maintainability_index:
@@ -156,8 +158,9 @@ void sink(int x) {}
   // constructors (the class name when unnamed, the full qualified
   // `Class.name` when named), the whole expression for standalone
   // closures. Fields are not functions -- never measured.
-  // At limit 200 every measured function violates: MI is always below
-  // 100 (all three formula penalties are strictly positive).
+  // At limit 100 — the maximum legal limit (T8-B3 config bound) —
+  // every measured function violates: MI is always strictly below 100
+  // (all three formula penalties are strictly positive).
   // The closure carries TWO literals: a single-lexeme closure
   // (`() => 3`) has n = 1 -> V = 0 -> the index is undefined and the
   // rule skips it.
@@ -166,7 +169,7 @@ void sink(int x) {}
   // ---------------------------------------------------------------------
 
   void test_all_declaration_forms_report() async {
-    _useLimit(200);
+    _useLimit(100);
     final source = '''
 class Epsilon {
   Epsilon() {
@@ -216,13 +219,13 @@ void sink(int x) {}
   // Gamma:    V = 7 * log2(2) = 7 -> MI ~= 87.38.
   // concrete: V = 9 * log2(3) ~= 14.26, S = 3 -> MI ~= 78.65.
   // sink:     V = 8 * log2(3) ~= 12.68 -> MI ~= 85.57.
-  // All below 200: every form fires. (A parameterless `void hook();`
+  // All below 100: every form fires. (A parameterless `void hook();`
   // would have n = 1 -> V = 0 -> skipped: header tokens alone can be
   // single-lexeme too.)
   // ---------------------------------------------------------------------
 
   void test_bodyless_forms_measure_header_tokens() async {
-    _useLimit(200);
+    _useLimit(100);
     final source = '''
 abstract class Delta {
   void hook(int x);
@@ -250,7 +253,7 @@ void sink(int x) {}
   }
 
   void test_disabled_gate_reports_nothing() async {
-    _useRule(MaintainabilityIndexRule(miConfigDisabled(200)));
+    _useRule(MaintainabilityIndexRule(miConfigDisabled(100)));
     final source = '''
 class Epsilon {
   Epsilon() {

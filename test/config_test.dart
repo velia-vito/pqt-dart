@@ -231,10 +231,13 @@ gates:
 gates:
   await_in_loop:
     limit: 0
+  flag_arguments:
+    limit: 0
   swallowed_errors:
     limit: 0
 ''');
       expect(ok.limit('await_in_loop'), 0);
+      expect(ok.limit('flag_arguments'), 0);
       expect(ok.limit('swallowed_errors'), 0);
       expect(
         () => PqtConfig.parseYaml('''
@@ -245,6 +248,33 @@ gates:
         throwsA(isA<PqtConfigException>()),
         reason: 'negative limits stay rejected even for zero-allowed gates',
       );
+    });
+
+    test('maintainability_index limit is bounded to [1, 100]', () {
+      expect(
+        () => PqtConfig.parseYaml('''
+gates:
+  maintainability_index:
+    limit: 101
+'''),
+        throwsA(isA<PqtConfigException>()),
+        reason: 'the index runs from 0 to 100; a higher limit never fires',
+      );
+      expect(
+        () => PqtConfig.parseYaml('''
+gates:
+  maintainability_index:
+    limit: 0
+'''),
+        throwsA(isA<PqtConfigException>()),
+        reason: 'MI is not a zero-allowed gate',
+      );
+      final ok = PqtConfig.parseYaml('''
+gates:
+  maintainability_index:
+    limit: 100
+''');
+      expect(ok.limit('maintainability_index'), 100);
     });
 
     test('non-integer limits are rejected', () {
@@ -283,15 +313,26 @@ gates:
       expect(ok.duplicationLimitPercent, 0.0);
     });
 
-    test('duplication min_tokens must be positive', () {
-      expect(
-        () => PqtConfig.parseYaml('''
+    test('duplication min_tokens must be at least 2', () {
+      // The floor rejects 1 as well: a 1-token k-gram window would make
+      // every token shared between two files a "duplicate" (T8-B3).
+      for (final value in ['0', '1', '-3']) {
+        expect(
+          () => PqtConfig.parseYaml('''
 gates:
   duplication:
-    min_tokens: 0
+    min_tokens: $value
 '''),
-        throwsA(isA<PqtConfigException>()),
-      );
+          throwsA(isA<PqtConfigException>()),
+          reason: 'min_tokens: $value must be rejected',
+        );
+      }
+      final ok = PqtConfig.parseYaml('''
+gates:
+  duplication:
+    min_tokens: 2
+''');
+      expect(ok.duplicationMinTokens, 2);
     });
 
     test('enabled must be a bool', () {

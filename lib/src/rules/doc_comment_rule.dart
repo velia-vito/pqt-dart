@@ -34,8 +34,12 @@ import '../pqt_config_access.dart';
 /// * **Existence** (gated by `doc_comment.check_private`, default true):
 ///   private or local declarations require an associated doc comment.
 ///   "Private" means the declaration's name starts with `_`, or it is a
-///   member of a private class/enum/mixin/extension, or (for formal
-///   parameters) the enclosing named declaration is private or local.
+///   member of a private class/enum/mixin/extension, or it is an
+///   unnamed extension (or a member of one — an unnamed extension has
+///   no public name to make it public API), or (for formal parameters)
+///   the enclosing named declaration is private or local. A field or
+///   top-level variable list is judged private when ANY of its
+///   variables is private, and reported at its first variable.
 ///   Local declarations (function-body-local functions and anything
 ///   enclosed in them) always count. Public existence is delegated to
 ///   `public_member_api_docs` and comment style to
@@ -47,8 +51,7 @@ import '../pqt_config_access.dart';
 /// enums constants, mixins, extensions, typedefs, and formal parameters
 /// (regular, field-formal and super). Extension types participate in the
 /// adjacency check only: their name API is not stable enough to identify
-/// a private name reliably. A field or top-level variable list is judged
-/// (and reported) by its first variable.
+/// a private name reliably.
 class DocCommentRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -304,12 +307,20 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// A doc-style last comment means "documented" (adjacency still
   /// checked); anything else (plain comment or no comment) means
   /// "undocumented".
+  ///
+  /// Annotated local functions (T8-B3 gap fix): their doc comment
+  /// attaches to the annotation's `@` token, NOT to the code token
+  /// behind the metadata, so the chain is scanned from `atSign` when
+  /// metadata is present. The adjacency target stays the metadata
+  /// offset (see [_targetOffset]), keeping doc-then-annotation clean.
   void _checkLocalFunction(
     /// The local function declaration to check.
     FunctionDeclaration node,
   ) {
-    final code = node.firstTokenAfterCommentAndMetadata;
-    final head = _lastCommentAbove(code);
+    final anchor = node.metadata.isNotEmpty
+        ? node.metadata.first.atSign
+        : node.firstTokenAfterCommentAndMetadata;
+    final head = _lastCommentAbove(anchor);
     if (head != null && _isDocStyle(head)) {
       if (!_isAdjacentGap(head.end, _targetOffset(node))) {
         _report(
@@ -400,6 +411,15 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// cannot occur there), so scanning the gap text for comment markers
   /// is exact. A blank line shows up as two newlines. Fails open when
   /// the unit content is unavailable.
+  ///
+  /// Ignore-in-gap allowance (T8-B3): an `// ignore:` directive comment
+  /// in the gap does NOT break adjacency, and its terminating newline
+  /// does not count toward the blank-line rule — the doc stays adjacent
+  /// THROUGH the directive. The analyzer's ignore machinery suppresses
+  /// this very diagnostic from the line below a standalone ignore
+  /// comment, so flagging the comment would be double reporting; any
+  /// other comment still breaks adjacency, and blank lines around the
+  /// directive still violate.
   bool _isAdjacentGap(
     /// Offset just past the doc comment's last token.
     int docEnd,
@@ -411,10 +431,16 @@ class _Visitor extends SimpleAstVisitor<void> {
     if (content == null) return true;
     if (docEnd > targetOffset) return true;
     final gap = content.substring(docEnd, targetOffset);
-    if (gap.contains('//') || gap.contains('/*')) return false;
+    final lines = gap.split('\n');
     var newlines = 0;
-    for (var i = 0; i < gap.length; i++) {
-      if (gap.codeUnitAt(i) == 0x0A) {
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      if (_breaksAdjacency(line)) return false;
+      // An ignore-directive line is tolerated: its terminating newline
+      // is not counted, so `doc + ignore line + declaration` keeps the
+      // newline count at 1 (adjacent through the directive).
+      if (_isIgnoreDirective(line)) continue;
+      if (i < lines.length - 1) {
         newlines++;
         if (newlines > 1) return false;
       }
@@ -422,33 +448,87 @@ class _Visitor extends SimpleAstVisitor<void> {
     return true;
   }
 
+  /// The body of the first comment on [line] (the text after the first
+  /// `//` or `/*` marker), or `null` when the line carries no comment.
+  static String? _firstCommentBody(
+    /// One line of the gap between a doc comment and its declaration.
+    String line,
+  ) {
+    final lineComment = line.indexOf('//');
+    final blockComment = line.indexOf('/*');
+    if (lineComment < 0 && blockComment < 0) return null;
+    if (lineComment >= 0 && (blockComment < 0 || lineComment < blockComment)) {
+      return line.substring(lineComment + 2);
+    }
+    return line.substring(blockComment + 2);
+  }
+
+  /// Whether [line]'s first comment is an `ignore:` directive (T8-B3
+  /// ignore-in-gap allowance).
+  static bool _isIgnoreDirective(
+    /// One line of the gap between a doc comment and its declaration.
+    String line,
+  ) {
+    final body = _firstCommentBody(line);
+    return body != null && body.trimLeft().startsWith('ignore:');
+  }
+
+  /// Whether one [line] of the gap breaks adjacency: it carries a
+  /// comment that is not an `ignore:` directive.
+  static bool _breaksAdjacency(
+    /// One line of the gap between a doc comment and its declaration.
+    String line,
+  ) => _firstCommentBody(line) != null && !_isIgnoreDirective(line);
+
   // -------------------------------------------------------------------
   // Privacy and reporting helpers.
   // -------------------------------------------------------------------
 
-  /// Whether [node] is private API: leading-underscore name, member of
-  /// a private class-like type, or an unnamed constructor inside a
-  /// private class.
+  /// Whether [node] is private API: a leading-underscore name, a member
+  /// of a private class-like type, an unnamed constructor inside a
+  /// private class, an unnamed extension (or a member of one), or a
+  /// variable list containing any private variable.
+  ///
+  /// Split into [_ownerIsPrivateType] and [_hasPrivateVariable] (T8-B3:
+  /// the gate fixes had grown this function past the project's own
+  /// halstead/cognitive/cyclomatic dogfood limits).
   bool _isPrivate(
     /// The declaration to test.
     AnnotatedNode node,
   ) {
     // An unnamed constructor is private exactly when its class is.
     if (node is ConstructorDeclaration && node.name == null) {
-      final owner = _declaringType(node.parent);
-      return owner is ClassDeclaration &&
-          owner.namePart.typeName.lexeme.startsWith('_');
+      return _ownerIsPrivateType(node);
     }
+    // An unnamed extension (T8-B3 gap fix) has no public name to make
+    // it public API, so the extension itself is private API.
+    if (node is ExtensionDeclaration && node.name == null) return true;
     final name = _nameToken(node);
-    if (name == null) return false;
-    if (name.lexeme.startsWith('_')) return true;
-    // Members of a private class/enum/mixin/extension are private API.
-    // Members hang off a ClassBody, so look through it.
+    if (name != null && name.lexeme.startsWith('_')) return true;
+    // A declaration list is private when ANY of its variables is (T8-B3
+    // multi-variable gap fix); see [_hasPrivateVariable].
+    if (_hasPrivateVariable(node)) return true;
+    // Members of a private class-like type are private API; see
+    // [_ownerIsPrivateType].
+    return _ownerIsPrivateType(node);
+  }
+
+  /// Whether [node]'s owner is a private class-like type — a private
+  /// class/enum/mixin/extension (leading-underscore name), or an
+  /// unnamed extension (T8-B3 gap fix: it has no public name, so its
+  /// members are private API). An unnamed constructor is covered too:
+  /// its owner can only be a class, so the class's name decides.
+  bool _ownerIsPrivateType(
+    /// The declaration whose owner privacy is checked.
+    AnnotatedNode node,
+  ) {
+    // Members hang off a ClassBody or EnumBody, so look through it.
     final owner = _declaringType(node.parent);
     if (owner is ClassDeclaration ||
         owner is EnumDeclaration ||
         owner is MixinDeclaration ||
         owner is ExtensionDeclaration) {
+      if (owner is ExtensionDeclaration && owner.name == null) return true;
       final ownerName = _nameToken(owner);
       if (ownerName != null && ownerName.lexeme.startsWith('_')) {
         return true;
@@ -457,13 +537,38 @@ class _Visitor extends SimpleAstVisitor<void> {
     return false;
   }
 
+  /// Whether [node] is a field or top-level variable list carrying at
+  /// least one private (leading-underscore) variable. A doc comment
+  /// covers the whole list, so one private variable makes the
+  /// declaration private API (T8-B3 multi-variable gap fix); reporting
+  /// still names the first variable (see [_report]).
+  static bool _hasPrivateVariable(
+    /// The declaration whose variable list is scanned.
+    AnnotatedNode node,
+  ) {
+    final NodeList<VariableDeclaration>? list = switch (node) {
+      FieldDeclaration(:final fields) => fields.variables,
+      TopLevelVariableDeclaration(:final variables) => variables.variables,
+      _ => null,
+    };
+    if (list == null) return false;
+    for (final variable in list) {
+      if (variable.name.lexeme.startsWith('_')) return true;
+    }
+    return false;
+  }
+
   /// The class-like declaration that owns [parent] (looking through a
-  /// [ClassBody], which is the direct parent of class members).
+  /// [ClassBody] or an [EnumBody], which are the direct parents of class
+  /// members and of enum constants and enum methods — T8-B3 enum
+  /// privacy gap fix: without the EnumBody passthrough, members of a
+  /// private enum escaped the owner-privacy check).
   static AstNode? _declaringType(
     /// The node whose declaring class-like type is wanted.
     AstNode? parent,
   ) {
     if (parent is ClassBody) return parent.parent;
+    if (parent is EnumBody) return parent.parent;
     return parent;
   }
 

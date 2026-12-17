@@ -51,7 +51,7 @@ by default).
 | `pqt_cognitive_complexity` | SonarSource-style cognitive complexity per function | ≤ 15 |
 | `pqt_coupling` | distinct other class-like elements referenced per class (resolved elements) | ≤ 10 |
 | `pqt_cyclomatic_complexity` | independent paths per function (incl. `??`, ternary, cases) | ≤ 10 |
-| `pqt_argument_count` | parameters per function (positional + named) | ≤ 5 |
+| `pqt_argument_count` | parameters per function (positional + named; `@override` members exempt) | ≤ 5 |
 | `pqt_statement_count` | statements per function | ≤ 40 |
 | `pqt_halstead_volume` | Halstead volume V = N·log₂(n) per function | ≤ 1000 |
 | `pqt_call_nesting` | call-argument nesting depth (`f(g(h(x)))` = 3; fluent chains = 1) | ≤ 4 |
@@ -61,7 +61,7 @@ by default).
 | `pqt_maintainability_index` | maintainability index — a HIGH index is good | ≥ 40 |
 | `pqt_class_cohesion` | LCOM4 connected components per class | ≤ 2 |
 | `pqt_response_for_class` | distinct methods a declaration responds to (own + called) | ≤ 50 |
-| `pqt_flag_arguments` | boolean-typed parameters per function | ≤ 1 |
+| `pqt_flag_arguments` | boolean-typed parameters per function (`@override` members exempt) | ≤ 1 |
 | `pqt_debt_markers` | debt-marker comments per file (TODO/FIXME/HACK/XXX, case-sensitive, word-boundary) | ≤ 10 |
 | `pqt_await_in_loop` | awaits inside loops per function | ≤ 0 (any) |
 | `pqt_swallowed_errors` | swallowed exceptions (empty catch) per function | ≤ 0 (any) |
@@ -69,9 +69,14 @@ by default).
 
 Numeric gates fire when the metric EXCEEDS the limit — except
 `pqt_maintainability_index`, where the gate fires BELOW the limit.
-`pqt_await_in_loop` and `pqt_swallowed_errors` additionally accept
-`limit: 0` ("fire on any occurrence"); every other numeric limit must be
-positive.
+`pqt_await_in_loop`, `pqt_swallowed_errors` and `pqt_flag_arguments`
+additionally accept `limit: 0` ("fire on any occurrence"); every other
+numeric limit must be positive. `pqt_maintainability_index` bounds its
+limit to 1..100 (the index runs from 0 to 100, so a larger limit could
+never fire), and `pqt_duplication`'s `min_tokens` has a floor of 2 (a
+1-token window would make every shared token a "duplicate").
+`pqt_argument_count` and `pqt_flag_arguments` exempt `@override`
+members — their signature is dictated by the supertype.
 
 ## Configuration
 
@@ -91,7 +96,7 @@ the defaults). If both exist, `pqt_dart.yaml` wins:
        limit: 20
      doc_comment:    # accepts: enabled, check_private (bool, default true)
        check_private: false
-     duplication:    # accepts: enabled, limit_percent (num 0..100), min_tokens (int > 0)
+     duplication:    # accepts: enabled, limit_percent (num 0..100), min_tokens (int >= 2)
        limit_percent: 2.5
        min_tokens: 70
    ```
