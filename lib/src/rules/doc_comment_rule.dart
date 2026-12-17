@@ -296,15 +296,20 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// Local functions (function-body declarations) never get their doc
   /// comment associated on analyzer 14.7.0 (`documentationComment` is
   /// null even for an adjacent doc), but the doc comment IS reachable
-  /// from the first code token's `precedingComments` chain. A doc-style
-  /// head means "documented" (adjacency still checked); anything else
-  /// (plain comment or no comment) means "undocumented".
+  /// from the first code token's `precedingComments` chain. The chain
+  /// is walked to its LAST comment (the one closest to the code): a
+  /// multi-line doc block must be judged from its final line, or the
+  /// adjacency gap scan sees the block's own remaining `///` lines and
+  /// false-fires (red-team surface: two-line local-function docs).
+  /// A doc-style last comment means "documented" (adjacency still
+  /// checked); anything else (plain comment or no comment) means
+  /// "undocumented".
   void _checkLocalFunction(
     /// The local function declaration to check.
     FunctionDeclaration node,
   ) {
     final code = node.firstTokenAfterCommentAndMetadata;
-    final head = code.precedingComments;
+    final head = _lastCommentAbove(code);
     if (head != null && _isDocStyle(head)) {
       if (!_isAdjacentGap(head.end, _targetOffset(node))) {
         _report(
@@ -317,6 +322,20 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
     if (!checkPrivateDocs) return;
     _report(node, 'a private declaration has no doc comment');
+  }
+
+  /// The last comment token above [code] (the one closest to it), or
+  /// `null` when no comment precedes the token.
+  static Token? _lastCommentAbove(
+    /// The code token whose preceding comment chain is scanned.
+    Token code,
+  ) {
+    Token? last;
+    for (Token? t = code.precedingComments; t != null; t = t.next) {
+      if (!t.lexeme.startsWith('//') && !t.lexeme.startsWith('/*')) break;
+      if (last == null || t.end > last.end) last = t;
+    }
+    return last;
   }
 
   /// Applies the doc-comment gate to a formal parameter [node]:

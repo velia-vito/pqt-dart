@@ -105,6 +105,36 @@ void outer() {
 ''');
   }
 
+  void test_local_function_with_multiline_doc_is_clean() async {
+    // Regression: `precedingComments` yields the FIRST comment of a
+    // multi-line block; the rule must judge adjacency from the LAST
+    // comment (the one closest to the declaration).
+    await assertNoDiagnostics('''
+void outer() {
+  /// Runs the inner step.
+  /// Explains what the inner step does.
+  void inner() {}
+  inner();
+}
+''');
+  }
+
+  void test_local_function_with_plain_comment_after_doc_violates() async {
+    // A plain comment BELOW the doc block breaks adjacency: the doc is
+    // no longer the last comment directly above the declaration.
+    final source = '''
+void outer() {
+  /// Runs the step.
+  // Wait, reconsidering.
+  void inner() {}
+  inner();
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('inner'), 'inner'.length),
+    ]);
+  }
+
   void test_private_method_without_doc_violates() async {
     final source = '''
 class C {
