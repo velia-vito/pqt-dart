@@ -20,8 +20,13 @@ import '../pqt_config_access.dart';
 /// elements:
 ///
 /// * Every `NamedType` in the declaration's subtree resolves through
-///   [NamedType.element]. Core SDK types (`int`, `String`, `Object`,
-///   ...) are class-like elements and count — the gate is literal.
+///   [NamedType.element]. Elements declared in `dart:core` (`int`,
+///   `String`, `Object`, `bool`, `num`, `double`, `List`, `Map`,
+///   `Set`, `Iterable`, ...) are EXCLUDED: the exclusion set is exactly
+///   the class-like elements whose declaring library is `dart:core`
+///   (`LibraryElement.isDartCore`), so the gate counts the types a
+///   declaration reaches OUTSIDE the core library, not every nominal
+///   type it touches.
 /// * Every instance creation (`Foo()`) resolves through its static
 ///   type's element.
 /// * References to the declaration's own element never count. `void`
@@ -32,9 +37,19 @@ import '../pqt_config_access.dart';
 ///   class-like declaration, should one ever appear, is measured on
 ///   its own.
 ///
-/// Static-method targets (`Foo.bar()`) and other expression-level
-/// references without a type annotation are out of scope for now.
-/// Extension types are not measured (no stable name API).
+/// * Dot shorthands (stable since Dart 3.10) resolve to the invoked
+///   member or constructor element (probe evidence: `memberName.element`
+///   is the MethodElement, `constructorName.element` the
+///   ConstructorElement). The reference counts toward that element's
+///   ENCLOSING class-like declaration — the class the member belongs
+///   to. Non-call shorthand access (`DotShorthandNameExpression`) is
+///   out of scope.
+/// * Extension type declarations are measured like the other
+///   class-like declarations; the report name token is the
+///   `namePart.typeName` token.
+///
+/// Written-out static-method targets (`Foo.bar()`) remain out of scope:
+/// only the shorthand form resolves the member element.
 class CouplingRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -82,6 +97,7 @@ class CouplingRule extends AnalysisRule {
     registry.addEnumDeclaration(this, visitor);
     registry.addMixinDeclaration(this, visitor);
     registry.addExtensionDeclaration(this, visitor);
+    registry.addExtensionTypeDeclaration(this, visitor);
   }
 }
 
@@ -131,6 +147,13 @@ class _Visitor extends SimpleAstVisitor<void> {
     ExtensionDeclaration node,
   ) => _measure(node);
 
+  /// Measures [node] as an extension type declaration.
+  @override
+  void visitExtensionTypeDeclaration(
+    /// The extension type declaration node being measured.
+    ExtensionTypeDeclaration node,
+  ) => _measure(node);
+
   /// Counts distinct coupled elements in [node] and reports when the
   /// count exceeds [limit].
   void _measure(
@@ -170,6 +193,19 @@ class _Visitor extends SimpleAstVisitor<void> {
       _add(node.element, ownElement, references);
     } else if (node is InstanceCreationExpression) {
       _add(node.staticType?.element, ownElement, references);
+    } else if (node is DotShorthandInvocation ||
+        node is DotShorthandConstructorInvocation) {
+      // Dot shorthands resolve to the invoked member or constructor
+      // element (probe evidence: MethodElement / ConstructorElement,
+      // owned by the declaring class); the reference counts toward
+      // that owner, which `_add` classifies and filters as usual.
+      final Element? member = switch (node) {
+        DotShorthandInvocation(:final memberName) => memberName.element,
+        DotShorthandConstructorInvocation(:final constructorName) =>
+          constructorName.element,
+        _ => null,
+      };
+      _add(member?.enclosingElement, ownElement, references);
     }
     // A nested class-like declaration (should one ever appear) is
     // measured on its own — do not descend into it.
@@ -179,8 +215,8 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
   }
 
-  /// Adds [element] to [refs] when it is class-like and not
-  /// [ownElement].
+  /// Adds [element] to [refs] when it is class-like, declared outside
+  /// `dart:core`, and not [ownElement].
   static void _add(
     /// Candidate element, possibly unresolved.
     Element? element,
@@ -192,6 +228,10 @@ class _Visitor extends SimpleAstVisitor<void> {
     Set<Element> refs,
   ) {
     if (element == null || element == ownElement) return;
+    // dart:core exclusion (T8 B2): every element declared in the core
+    // library (int, String, Object, List, ...) is skipped; the gate
+    // counts references outside the core library.
+    if (element.library?.isDartCore == true) return;
     if (_isClassLike(element)) refs.add(element);
   }
 
@@ -214,7 +254,8 @@ class _Visitor extends SimpleAstVisitor<void> {
       node is ClassDeclaration ||
       node is EnumDeclaration ||
       node is MixinDeclaration ||
-      node is ExtensionDeclaration;
+      node is ExtensionDeclaration ||
+      node is ExtensionTypeDeclaration;
 
   /// The element declared by [node], or `null`.
   static Element? _ownElement(
@@ -226,6 +267,8 @@ class _Visitor extends SimpleAstVisitor<void> {
       EnumDeclaration(:final declaredFragment) => declaredFragment?.element,
       MixinDeclaration(:final declaredFragment) => declaredFragment?.element,
       ExtensionDeclaration(:final declaredFragment) =>
+        declaredFragment?.element,
+      ExtensionTypeDeclaration(:final declaredFragment) =>
         declaredFragment?.element,
       _ => null,
     };
@@ -241,6 +284,7 @@ class _Visitor extends SimpleAstVisitor<void> {
       EnumDeclaration(:final namePart) => namePart.typeName,
       MixinDeclaration(:final name) => name,
       ExtensionDeclaration(:final name) => name,
+      ExtensionTypeDeclaration(:final namePart) => namePart.typeName,
       _ => null,
     };
   }

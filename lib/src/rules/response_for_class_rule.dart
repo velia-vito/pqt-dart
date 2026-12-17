@@ -35,8 +35,15 @@ import '../pqt_config_access.dart';
 /// * A nested class-like declaration, should one ever appear, is measured
 ///   on its own; its calls do not fold into the outer declaration.
 ///
-/// Report location: the class/enum/mixin/extension name token (anonymous
-/// extensions: the whole node).
+/// Report location: the class/enum/mixin/extension/extension-type name
+/// token (anonymous extensions: the whole node). Extension types are
+/// measured like the other class-like declarations -- the same element
+/// resolution path as cohesion/coupling; the resolved
+/// ExtensionTypeElement IS an InstanceElement, so the guard passes.
+/// FINDING (T8 B2): `_collectCalls` counts `MethodInvocation` nodes only;
+/// dot-shorthand invocations (`.foo()`) are NOT method invocations and do
+/// not count -- the spec's response-for-class bullet is registration-only,
+/// a parity gap a later batch may close.
 class ResponseForClassRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -87,6 +94,7 @@ class ResponseForClassRule extends AnalysisRule {
     registry.addEnumDeclaration(this, visitor);
     registry.addMixinDeclaration(this, visitor);
     registry.addExtensionDeclaration(this, visitor);
+    registry.addExtensionTypeDeclaration(this, visitor);
   }
 }
 
@@ -136,6 +144,13 @@ class _Visitor extends SimpleAstVisitor<void> {
     ExtensionDeclaration node,
   ) => _measure(node);
 
+  /// Measures [node]'s response set.
+  @override
+  void visitExtensionTypeDeclaration(
+    /// The extension type declaration to measure.
+    ExtensionTypeDeclaration node,
+  ) => _measure(node);
+
   /// Computes [node]'s response set (own methods plus distinct
   /// methods called) and reports it when the size exceeds [limit].
   void _measure(
@@ -147,6 +162,8 @@ class _Visitor extends SimpleAstVisitor<void> {
       EnumDeclaration(:final declaredFragment) => declaredFragment?.element,
       MixinDeclaration(:final declaredFragment) => declaredFragment?.element,
       ExtensionDeclaration(:final declaredFragment) =>
+        declaredFragment?.element,
+      ExtensionTypeDeclaration(:final declaredFragment) =>
         declaredFragment?.element,
       _ => null,
     };
@@ -198,7 +215,8 @@ class _Visitor extends SimpleAstVisitor<void> {
       node is ClassDeclaration ||
       node is EnumDeclaration ||
       node is MixinDeclaration ||
-      node is ExtensionDeclaration;
+      node is ExtensionDeclaration ||
+      node is ExtensionTypeDeclaration;
 
   /// The name token of [node], or `null` when there is none.
   static Token? _nameToken(
@@ -209,6 +227,7 @@ class _Visitor extends SimpleAstVisitor<void> {
     EnumDeclaration(:final namePart) => namePart.typeName,
     MixinDeclaration(:final name) => name,
     ExtensionDeclaration(:final name) => name,
+    ExtensionTypeDeclaration(:final namePart) => namePart.typeName,
     _ => null,
   };
 }

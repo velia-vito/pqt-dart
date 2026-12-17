@@ -14,16 +14,29 @@ import '../pqt_config_access.dart';
 /// exceeds the configured limit (`class_cohesion.limit`, default 2).
 ///
 /// LCOM4 semantics (PLAN §4, literal): the graph's nodes are the
-/// declaration's OWN methods; two methods are connected when they access
-/// the SAME instance field of the declaration. LCOM4 is the number of
-/// connected components; a method accessing no instance field is an
+/// declaration's OWN instance methods; two methods are connected when they
+/// access the SAME instance field of the declaration. LCOM4 is the number
+/// of connected components; a method accessing no instance field is an
 /// isolated node. 1 = fully cohesive. The gate fires when the component
 /// count exceeds the limit.
 ///
-/// Methods are the declaration's declared methods -- getters, setters,
-/// operators and statics included; constructors are not methods and are
-/// excluded. Enum constants are not instance fields. Field initializers
-/// and constructor bodies contribute nothing (they are not methods).
+/// Audit adjudication (gates-first master plan §2): the claim "this is not
+/// real LCOM4 because it wants CALL edges" was adjudicated WRONG — Hitz &
+/// Montazeri LCOM4 counts connected components via SHARED FIELD ACCESS,
+/// exactly the shared-field union-find this rule implements. The real
+/// defects found were the bare-identifier owner check, static-method
+/// distortion and the fieldless false positive, all fixed here.
+///
+/// Methods are the declaration's declared instance methods -- getters,
+/// setters and operators included; constructors are not methods, and
+/// STATIC methods are excluded: they cannot touch instance fields, so
+/// counting them as components distorted every class that had one (+1
+/// component per static). Enum constants are not instance fields. Field
+/// initializers and constructor bodies contribute nothing (they are not
+/// methods). A declaration with NO eligible instance fields is skipped:
+/// every method would be isolated, so any 3+-method fieldless declaration
+/// (extensions, stateless mixins, pure interfaces) fired at the default
+/// limit without carrying any cohesion signal.
 ///
 /// Field-access detection (analyzer 14.7.0 resolution facts, NOTES.md):
 /// qualified member WRITES resolve to `null` and READS to a getter
@@ -31,10 +44,18 @@ import '../pqt_config_access.dart';
 /// static type:
 ///
 /// * Bare identifiers count when they do not resolve to a local variable,
-///   parameter or function (shadowing) and the name matches an own
-///   instance field. A bare read/write of an instance field resolves to
-///   its implicit getter/setter (a `PropertyAccessorElement` — an
-///   `ExecutableElement`, but NOT excluded by the shadowing guard).
+///   parameter or function (shadowing) AND the resolved element is an OWN
+///   instance field: a bare READ of an instance field resolves to its
+///   implicit getter/setter (a `PropertyAccessorElement`, whose
+///   `.variable` is the field), and the field's `enclosingElement` must
+///   BE the measured declaration. The owner check matters because the
+///   shadowing guard alone lets foreign elements through when their NAME
+///   coincides with an own field (the audit's `other.x` false positive):
+///   a same-named STATIC field's accessor (owner-equal but `isStatic`),
+///   an inherited field's accessor (`enclosingElement` is the
+///   superclass), or a top-level variable all share the name but are not
+///   own-instance edges. Bare WRITE TARGETS resolve to no element at all
+///   (probe evidence), so they fall back to name membership.
 /// * `prefix.name` and `target.name` count when the receiver's static
 ///   type is the declaration itself; `super.name` never counts (inherited
 ///   fields belong to the superclass's cohesion).
@@ -45,8 +66,13 @@ import '../pqt_config_access.dart';
 /// functions (their accesses belong to the enclosing method). A nested
 /// class-like declaration, should one ever appear, is measured on its own.
 ///
-/// Report location: the class/enum/mixin/extension name token (anonymous
-/// extensions: the whole node).
+/// Report location: the class/enum/mixin/extension/extension-type name
+/// token (anonymous extensions: the whole node). Extension types are
+/// measured like the other class-like declarations (master-plan audit
+/// row: the registration covers cohesion, coupling and
+/// response-for-class alike); the representation field declared in the
+/// header is an own instance field and participates in cohesion edges
+/// like any other.
 class ClassCohesionRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -95,6 +121,7 @@ class ClassCohesionRule extends AnalysisRule {
     registry.addEnumDeclaration(this, visitor);
     registry.addMixinDeclaration(this, visitor);
     registry.addExtensionDeclaration(this, visitor);
+    registry.addExtensionTypeDeclaration(this, visitor);
   }
 }
 
@@ -147,6 +174,14 @@ class _Visitor extends SimpleAstVisitor<void> {
     ExtensionDeclaration node,
   ) => _measure(node);
 
+  /// Measures an extension type declaration's field-sharing cohesion
+  /// against the gate.
+  @override
+  void visitExtensionTypeDeclaration(
+    /// The extension type declaration being visited.
+    ExtensionTypeDeclaration node,
+  ) => _measure(node);
+
   /// Groups the declaration's methods by shared own-instance-field access
   /// and reports a violation when the resulting field-sharing groups
   /// exceed the gate.
@@ -164,6 +199,11 @@ class _Visitor extends SimpleAstVisitor<void> {
       final name = field.name;
       if (name != null) ownFields.add(name);
     }
+    // Fieldless skip: with no eligible own instance field, every method
+    // would be an isolated node, so any 3+-method fieldless declaration
+    // fired without carrying a cohesion signal (audit: extensions,
+    // stateless mixins, pure interfaces).
+    if (ownFields.isEmpty) return;
     // field name -> indices of the methods accessing it.
     final byField = <String, List<int>>{};
     for (var i = 0; i < methods.length; i++) {
@@ -221,6 +261,18 @@ class _Visitor extends SimpleAstVisitor<void> {
     ) {
       if (node is SimpleIdentifier) {
         final element = node.element;
+        // Probe evidence (analyzer 14.7.0): bare READS resolve to the
+        // field's accessor (whose `.variable` is the FieldElement), but
+        // bare WRITE TARGETS resolve to NO element. The owner check can
+        // therefore only apply to resolved identifiers; unresolved ones
+        // (write targets, error sources) fall back to the pre-owner-check
+        // name membership — a bare write with no receiver can only reach
+        // a member in scope, and a same-named own field is the closest
+        // match.
+        if (element == null) {
+          if (ownFields.contains(node.name)) accessed.add(node.name);
+          return;
+        }
         // Shadowed by a local/parameter or a function name: not a field
         // access. A bare read/write of an instance field resolves to its
         // implicit getter/setter -- a PropertyAccessorElement, which IS
@@ -233,7 +285,25 @@ class _Visitor extends SimpleAstVisitor<void> {
                 element is! PropertyAccessorElement)) {
           return;
         }
-        if (ownFields.contains(node.name)) accessed.add(node.name);
+        // Owner check (the audit's `other.x` false positive): the
+        // shadowing guard alone lets foreign elements through whose NAME
+        // coincides with an own field. The bare name must resolve to an
+        // own-instance FIELD element: accessors are traced to their
+        // `.variable`, which must be a non-static FieldElement whose
+        // `enclosingElement` IS the measured declaration. Static fields
+        // (owner-equal but class-wide), inherited fields (the enclosing
+        // element is the superclass) and top-level variables all fail.
+        final target = element is PropertyAccessorElement
+            ? element.variable
+            : element;
+        if (target is FieldElement &&
+            !target.isStatic &&
+            target.enclosingElement == own) {
+          final name = target.name;
+          if (name != null && ownFields.contains(name)) {
+            accessed.add(name);
+          }
+        }
       } else if (node is PrefixedIdentifier) {
         if (node.prefix.staticType?.element == own &&
             ownFields.contains(node.identifier.name)) {
@@ -295,22 +365,30 @@ class _Visitor extends SimpleAstVisitor<void> {
     if (ra != rb) parent[ra] = rb;
   }
 
-  /// Returns the direct method members of [node], or an empty list
-  /// when the node is not a class-like declaration.
+  /// Returns the direct INSTANCE method members of [node], or an empty
+  /// list when the node is not a class-like declaration. Static methods
+  /// are excluded: they cannot touch instance fields, so counting them as
+  /// components distorted every class that declared one (+1 per static).
   static List<MethodDeclaration> _methodsOf(
     /// The declaration whose methods are collected.
     AnnotatedNode node,
   ) => switch (node) {
-    ClassDeclaration(:final body) =>
-      body.members.whereType<MethodDeclaration>().toList(),
-    EnumDeclaration(:final body) =>
-      body.members.whereType<MethodDeclaration>().toList(),
-    MixinDeclaration(:final body) =>
-      body.members.whereType<MethodDeclaration>().toList(),
-    ExtensionDeclaration(:final body) =>
-      body.members.whereType<MethodDeclaration>().toList(),
+    ClassDeclaration(:final body) => _instanceMethods(body.members),
+    EnumDeclaration(:final body) => _instanceMethods(body.members),
+    MixinDeclaration(:final body) => _instanceMethods(body.members),
+    ExtensionDeclaration(:final body) => _instanceMethods(body.members),
+    ExtensionTypeDeclaration(:final body) => _instanceMethods(body.members),
     _ => const <MethodDeclaration>[],
   };
+
+  /// The non-static [MethodDeclaration] members of [members].
+  static List<MethodDeclaration> _instanceMethods(
+    /// The declaration body's members being filtered.
+    Iterable<ClassMember> members,
+  ) => members
+      .whereType<MethodDeclaration>()
+      .where((method) => !method.isStatic)
+      .toList();
 
   /// Returns [node]'s own [InstanceElement], or `null` when the
   /// declaration resolves to no element or a non-instance one.
@@ -323,6 +401,8 @@ class _Visitor extends SimpleAstVisitor<void> {
       EnumDeclaration(:final declaredFragment) => declaredFragment?.element,
       MixinDeclaration(:final declaredFragment) => declaredFragment?.element,
       ExtensionDeclaration(:final declaredFragment) =>
+        declaredFragment?.element,
+      ExtensionTypeDeclaration(:final declaredFragment) =>
         declaredFragment?.element,
       _ => null,
     };
@@ -337,7 +417,8 @@ class _Visitor extends SimpleAstVisitor<void> {
       node is ClassDeclaration ||
       node is EnumDeclaration ||
       node is MixinDeclaration ||
-      node is ExtensionDeclaration;
+      node is ExtensionDeclaration ||
+      node is ExtensionTypeDeclaration;
 
   /// Returns [node]'s name token, or `null` when the declaration has
   /// no name (e.g. an anonymous extension).
@@ -349,6 +430,7 @@ class _Visitor extends SimpleAstVisitor<void> {
     EnumDeclaration(:final namePart) => namePart.typeName,
     MixinDeclaration(:final name) => name,
     ExtensionDeclaration(:final name) => name,
+    ExtensionTypeDeclaration(:final namePart) => namePart.typeName,
     _ => null,
   };
 }
