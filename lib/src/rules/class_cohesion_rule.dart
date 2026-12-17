@@ -173,9 +173,10 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
     final parent = List<int>.generate(
       methods.length,
-
-      /// The method index being seeded into the union-find array.
-      (int i) => i,
+      (
+        /// The method index being seeded into the union-find array.
+        int i,
+      ) => i,
     );
     for (final indices in byField.values) {
       for (var k = 1; k < indices.length; k++) {

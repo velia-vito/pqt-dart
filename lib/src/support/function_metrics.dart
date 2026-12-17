@@ -109,9 +109,18 @@ int codeLineCount(AstNode declaration, CompilationUnit unit) {
 
 /// Records the source ranges of every nested named declaration inside
 /// [node] (without descending into them — their whole subtree is out).
-List<SourceRange> _nestedDeclarationRanges(AstNode node) {
+List<SourceRange> _nestedDeclarationRanges(
+  /// The AST node whose nested named declarations are collected.
+  AstNode node,
+) {
   final out = <SourceRange>[];
-  void collect(AstNode current) {
+
+  /// Recursively collects nested named declarations into [out],
+  /// descending only into non-declaration children.
+  void collect(
+    /// The node whose subtree is currently being walked.
+    AstNode current,
+  ) {
     for (final child in current.childEntities.whereType<AstNode>()) {
       if (child is FunctionDeclaration ||
           child is MethodDeclaration ||
@@ -128,7 +137,14 @@ List<SourceRange> _nestedDeclarationRanges(AstNode node) {
   return out;
 }
 
-bool _isInside(Token token, List<SourceRange> excluded) {
+/// Returns whether [token] falls inside one of the excluded ranges.
+bool _isInside(
+  /// The token whose position is tested.
+  Token token,
+
+  /// The nested-declaration ranges to test against.
+  List<SourceRange> excluded,
+) {
   for (final range in excluded) {
     if (token.offset >= range.offset && token.offset < range.end) {
       return true;
@@ -139,7 +155,10 @@ bool _isInside(Token token, List<SourceRange> excluded) {
 
 /// Operands: identifiers, literals, and the true/false/null keywords.
 /// Everything else is an operator.
-bool _isOperand(Token token) {
+bool _isOperand(
+  /// The token classified as operand or operator.
+  Token token,
+) {
   final type = token.type;
   return type == TokenType.IDENTIFIER ||
       type == TokenType.INT ||
@@ -156,14 +175,24 @@ bool _isOperand(Token token) {
 
 /// Counts McCabe cyclomatic complexity over one body's subtree.
 class _CyclomaticCounter {
+  /// Running complexity score; starts at the mandatory +1.
   int _score = 1;
 
-  int run(AstNode body) {
+  /// Runs the walk over [body] and returns the final score.
+  int run(
+    /// The AST body whose complexity is measured.
+    AstNode body,
+  ) {
     _visit(body);
     return _score;
   }
 
-  void _visit(AstNode node) {
+  /// Adds a decision per increment site found in [node]'s subtree and
+  /// recurses into the node's children.
+  void _visit(
+    /// The AST node whose descendants are walked.
+    AstNode node,
+  ) {
     // Nested named functions are measured independently; their bodies never
     // contribute to the enclosing function's score.
     if (node is FunctionDeclaration ||

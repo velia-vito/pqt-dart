@@ -12,6 +12,13 @@ import '../config.dart';
 import '../pqt_config_access.dart';
 import 'function_scope.dart';
 
+/// Sink invoked for every catch clause found below a walked node.
+///
+/// A typedef rather than an inline function type: the analyzer does not
+/// associate doc comments with inline function-typed parameters, so the
+/// doc_comment gate could never be satisfied on such a parameter.
+typedef _CatchSink = void Function(CatchClause);
+
 /// Reports functions with more exception-swallowing catch clauses than
 /// the configured limit (`swallowed_errors.limit`, default 0 — fire on
 /// any occurrence).
@@ -111,6 +118,7 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// Maximum number of swallowed exceptions tolerated before reporting.
   final int limit;
 
+  /// Binds the reporting [rule] and the [limit] to check against.
   _Visitor(
     /// The rule that receives the finding when the limit is exceeded.
     this.rule,
@@ -188,7 +196,7 @@ class _Visitor extends SimpleAstVisitor<void> {
     AstNode node,
 
     /// Callback invoked for every catch clause found.
-    void Function(CatchClause) onCatch,
+    _CatchSink onCatch,
   ) {
     if (node is CatchClause) {
       onCatch(node);

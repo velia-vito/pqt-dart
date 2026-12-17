@@ -33,6 +33,8 @@ class ArgumentCountRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// Pre-resolved project configuration; `null` falls back to reading
+  /// `pqt_dart.yaml` at analysis time.
   final PqtConfig? _config;
 
   /// Creates the rule.
@@ -41,11 +43,14 @@ class ArgumentCountRule extends AnalysisRule {
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is positional
   /// so the private field can use an initializing formal (named parameters may
   /// not start with `_`).
-  ArgumentCountRule([this._config])
-    : super(
-        name: 'pqt_argument_count',
-        description: 'Positional + named parameters per function.',
-      );
+  ArgumentCountRule([
+    /// Pre-resolved project configuration; `null` falls back to reading
+    /// `pqt_dart.yaml` at analysis time.
+    this._config,
+  ]) : super(
+         name: 'pqt_argument_count',
+         description: 'Positional + named parameters per function.',
+       );
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -68,24 +73,47 @@ class ArgumentCountRule extends AnalysisRule {
   }
 }
 
+/// Visits every declaration kind the argument-count gate covers.
 class _Visitor extends SimpleAstVisitor<void> {
+  /// The rule instance whose diagnostics are reported.
   final ArgumentCountRule rule;
+
+  /// The maximum number of parameters allowed per function.
   final int limit;
 
-  _Visitor(this.rule, this.limit);
+  /// Binds the owning rule and the limit this visitor checks against.
+  _Visitor(
+    /// The rule instance whose diagnostics are reported.
+    this.rule,
 
+    /// The maximum number of parameters allowed per function.
+    this.limit,
+  );
+
+  /// Counts a function declaration's parameters against the limit.
   @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
+  void visitFunctionDeclaration(
+    /// The visited function declaration.
+    FunctionDeclaration node,
+  ) {
     _measure(node.functionExpression.parameters, nameToken: node.name);
   }
 
+  /// Counts a method declaration's parameters against the limit.
   @override
-  void visitMethodDeclaration(MethodDeclaration node) {
+  void visitMethodDeclaration(
+    /// The visited method declaration.
+    MethodDeclaration node,
+  ) {
     _measure(node.parameters, nameToken: node.name);
   }
 
+  /// Counts a constructor declaration's parameters against the limit.
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) {
+  void visitConstructorDeclaration(
+    /// The visited constructor declaration.
+    ConstructorDeclaration node,
+  ) {
     // An unnamed constructor's `name` is null (its name is the class name);
     // `errorRange` spans the constructor's name portion -- the class name
     // when unnamed, the full `Class.name` when named -- so the diagnostic
@@ -93,8 +121,12 @@ class _Visitor extends SimpleAstVisitor<void> {
     _measure(node.parameters, sourceRange: node.errorRange);
   }
 
+  /// Counts a function expression's parameters against the limit.
   @override
-  void visitFunctionExpression(FunctionExpression node) {
+  void visitFunctionExpression(
+    /// The visited function expression.
+    FunctionExpression node,
+  ) {
     // A FunctionDeclaration's function-expression half carries the SAME
     // parameter list and is already reported by the declaration visitor —
     // skip it to avoid a double report. (MethodDeclaration and
@@ -112,9 +144,15 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
   }
 
+  /// Reports the function when its parameter list exceeds the limit.
   void _measure(
+    /// The parameter list to measure.
     FormalParameterList? parameters, {
+
+    /// Optional name token used to report the finding.
     Token? nameToken,
+
+    /// Optional explicit source range override for the report.
     SourceRange? sourceRange,
   }) {
     // `parameters` is nullable on function/method expressions in the V2 AST
