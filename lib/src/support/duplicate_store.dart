@@ -33,6 +33,11 @@ typedef InScopePredicate = bool Function(String);
 /// entries; corrupt entry files are deleted (self-heal). Write failures
 /// (locked target, read-only directory) degrade to in-memory-only:
 /// diagnostics stay correct, persistence is best-effort.
+///
+/// Every path/stat/IO primitive the store needs is a top-level private
+/// function (P4): the class itself holds only the state-owning members
+/// (the entry map, the inverted index, the load flag), so its cohesion
+/// graph stays a single component.
 class DuplicateStore {
   /// The cache directory name at the project root.
   static const String cacheDirName = '.pqt-cache';
@@ -58,13 +63,6 @@ class DuplicateStore {
 
   /// Creates a store for the project rooted at [rootPath].
   DuplicateStore(this.rootPath);
-
-  /// The cache directory at the project root.
-  Directory get _cacheDir => Directory(p.join(rootPath, cacheDirName));
-
-  /// The entry directory inside [cacheDirName].
-  Directory get _entriesDir =>
-      Directory(p.join(_cacheDir.path, entriesDirName));
 
   /// Loads once per root per session; reloads when [minTokens] changes
   /// (fingerprints are k-gram hashes: a different k invalidates them).
@@ -118,15 +116,15 @@ class DuplicateStore {
     _removeFromIndex(existing?.grams);
     _addToIndex(grams);
     final entry = _Entry(
-      path: path,
-      minTokens: minTokens,
-      contentHash: contentHash,
-      mtimeMs: _mtimeMs(path),
-      size: _size(path),
-      grams: grams,
+      _EntrySpec(
+        path,
+        minTokens,
+        _FileStat(contentHash, _mtimeMs(path), _size(path)),
+        grams,
+      ),
     );
     _entries[key] = entry;
-    _writeEntry(entry);
+    _writeEntry(rootPath, entry);
   }
 
   /// Evicts [path]: drops its in-memory entry (and its index counts)
@@ -144,7 +142,7 @@ class DuplicateStore {
     final key = _canonicalKey(path);
     final existing = _entries.remove(key);
     if (existing != null) _removeFromIndex(existing.grams);
-    _deleteQuietly(_entryFileFor(path));
+    _deleteQuietly(_entryFileFor(rootPath, path));
   }
 
   /// The number of recorded files whose fingerprints include [gram].
@@ -167,8 +165,8 @@ class DuplicateStore {
       if (entry.grams.contains(gram)) entry.path,
   };
 
-  // Cache problems must never crash analysis: degradation is intentional.
-  // ignore: pqt_dart/pqt_swallowed_errors
+  // Cache problems must never crash analysis: degradation is intentional
+  // (see [_collectFileStates], [_parseEntryFile] and [_writeEntry]).
   /// Loads every entry file from disk, self-healing as it goes: corrupt
   /// or orphaned entries are dropped, stat mismatches are verified by
   /// content hash, and a changed `minTokens` re-tokenizes the file.
@@ -183,131 +181,127 @@ class DuplicateStore {
     /// (see [ensureLoaded]).
     InScopePredicate? inScope,
   ) {
-    if (!_entriesDir.existsSync()) return;
-    final List<File> files;
-    try {
-      files = _entriesDir.listSync().whereType<File>().toList();
-    } on FileSystemException {
-      return; // unreadable directory: degrade to empty
-    }
-    for (final file in files) {
-      _Entry? entry;
-      try {
-        entry = _Entry.tryParse(file.readAsStringSync());
-      } catch (_) {
-        entry = null;
-      }
-      if (entry == null) {
-        _deleteQuietly(file); // corrupt: self-heal
-        continue;
-      }
-      if (!File(entry.path).existsSync()) {
-        _deleteQuietly(file); // deleted: drop the orphan
-        continue;
-      }
-      if (inScope != null && !inScope(entry.path)) {
-        _deleteQuietly(file); // out of scope: drop
-        continue;
-      }
-      if (exceptPath != null &&
-          _canonicalKey(entry.path) == _canonicalKey(exceptPath)) {
-        // The caller refreshes this file via recordFile.
-        _entries[_canonicalKey(entry.path)] = entry;
-        continue;
-      }
-      if (entry.minTokens != minTokens) {
-        final rescanned = _rescan(entry.path, minTokens);
-        if (rescanned != null) {
-          _entries[_canonicalKey(entry.path)] = rescanned;
-        }
-        continue;
-      }
-      final mtime = _mtimeMs(entry.path);
-      final size = _size(entry.path);
-      if (mtime != null &&
-          size != null &&
-          mtime == entry.mtimeMs &&
-          size == entry.size) {
-        // Stat matches: trust the cache.
-        _entries[_canonicalKey(entry.path)] = entry;
-        continue;
-      }
-      // Stat differs (or is unavailable): verify by content hash.
-      final content = _readQuietly(entry.path);
-      if (content == null) {
-        _deleteQuietly(file); // unreadable: drop
-        continue;
-      }
-      if (stableHash(content) == entry.contentHash) {
-        // Same content, new stat (e.g. a touch): refresh the stat only.
-        final refreshed = entry.withStat(mtime, size);
-        _entries[_canonicalKey(entry.path)] = refreshed;
-        _writeEntry(refreshed);
-      } else {
-        final rescanned = _rescan(entry.path, minTokens, content: content);
-        if (rescanned != null) {
-          _entries[_canonicalKey(entry.path)] = rescanned;
-        } else {
-          _deleteQuietly(file); // unparseable: drop
-        }
-      }
+    final dir = _entriesDir(rootPath);
+    if (!dir.existsSync()) return;
+    for (final file in _collectFileStates(dir)) {
+      _applyEntryFile(file, minTokens, exceptPath, inScope);
     }
     // Build the index from surviving entries.
-    for (final entry in _entries.values) {
-      _addToIndex(entry.grams);
+    _applyEntriesToIndex();
+  }
+
+  /// Applies one entry [file] to the store: parses it, then drops or
+  /// keeps it per the self-heal rules — corrupt, orphaned and
+  /// out-of-scope files are deleted; the caller's [exceptPath] file is
+  /// kept in memory for [recordFile] to refresh; a stale [minTokens] or
+  /// a differing stat forces re-verification ([_verifyStored]).
+  void _applyEntryFile(
+    /// Entry file to apply.
+    File file,
+
+    /// The k-gram size fingerprints must match.
+    int minTokens,
+
+    /// Path whose rescan the caller handles itself (see [ensureLoaded]).
+    String? exceptPath,
+
+    /// Scope filter for loaded entries; null keeps everything.
+    InScopePredicate? inScope,
+  ) {
+    final entry = _parseEntryFile(file);
+    if (entry == null) {
+      _deleteQuietly(file); // corrupt or unreadable: self-heal
+      return;
+    }
+    if (!File(entry.path).existsSync()) {
+      _deleteQuietly(file); // deleted: drop the orphan
+      return;
+    }
+    if (inScope != null && !inScope(entry.path)) {
+      _deleteQuietly(file); // out of scope: drop
+      return;
+    }
+    final key = _canonicalKey(entry.path);
+    if (exceptPath != null && key == _canonicalKey(exceptPath)) {
+      // The caller refreshes this file via recordFile.
+      _entries[key] = entry;
+      return;
+    }
+    if (entry.minTokens != minTokens) {
+      _rescanStored(entry, minTokens);
+      return;
+    }
+    _verifyStored(entry, file, key, minTokens);
+  }
+
+  /// Re-tokenizes [entry]'s file under [minTokens] and stores the fresh
+  /// entry; when the rescan fails nothing is stored — the entry file
+  /// survives on disk and the next load retries it.
+  void _rescanStored(
+    /// Entry whose file was recorded under a different `min_tokens`.
+    _Entry entry,
+
+    /// The k-gram size fingerprints must match.
+    int minTokens,
+  ) {
+    final rescanned = _rescanEntry(entry.path, minTokens);
+    if (rescanned != null) {
+      _entries[_canonicalKey(entry.path)] = rescanned;
     }
   }
 
-  /// Re-tokenizes [path] (parse-only) under [minTokens]; returns null
-  /// (and leaves the caller to drop the entry) when unreadable or
-  /// unparseable.
-  _Entry? _rescan(
-    /// File to re-tokenize from disk.
-    String path,
+  /// Verifies one kept [entry] (whose canonical map key is [key]) under
+  /// [minTokens]: a matching stat trusts the cache; a differing stat
+  /// verifies by content hash — same content refreshes the stat only,
+  /// changed content re-tokenizes (an unparseable file is dropped).
+  void _verifyStored(
+    /// Entry to verify.
+    _Entry entry,
 
-    /// The k-gram size for the fresh fingerprints.
-    int minTokens, {
+    /// Its entry file on disk (deleted when verification fails).
+    File file,
 
-    /// Pre-read content; skips the disk read when supplied.
-    String? content,
-  }) {
-    final text = content ?? _readQuietly(path);
-    if (text == null) return null;
-    final tokens = _parse(text, path);
-    if (tokens == null) return null;
-    return _Entry(
-      path: path,
-      minTokens: minTokens,
-      contentHash: stableHash(text),
-      mtimeMs: _mtimeMs(path),
-      size: _size(path),
-      grams: computeGrams(tokens, minTokens),
-    );
+    /// The entry's canonical key in the entry map.
+    String key,
+
+    /// The k-gram size fingerprints must match.
+    int minTokens,
+  ) {
+    final mtime = _mtimeMs(entry.path);
+    final size = _size(entry.path);
+    if (mtime != null &&
+        size != null &&
+        mtime == entry.mtimeMs &&
+        size == entry.size) {
+      // Stat matches: trust the cache.
+      _entries[key] = entry;
+      return;
+    }
+    // Stat differs (or is unavailable): verify by content hash.
+    final content = _readQuietly(entry.path);
+    if (content == null) {
+      _deleteQuietly(file); // unreadable: drop
+      return;
+    }
+    if (stableHash(content) == entry.contentHash) {
+      // Same content, new stat (e.g. a touch): refresh the stat only.
+      final refreshed = entry.withStat(mtime, size);
+      _entries[key] = refreshed;
+      _writeEntry(rootPath, refreshed);
+    } else {
+      final rescanned = _rescanEntry(entry.path, minTokens, content: content);
+      if (rescanned != null) {
+        _entries[key] = rescanned;
+      } else {
+        _deleteQuietly(file); // unparseable: drop
+      }
+    }
   }
 
-  // Unparseable content degrades to null (the caller treats it as "no
-  // fingerprint"): never crash the analysis.
-  // ignore: pqt_dart/pqt_swallowed_errors
-  /// Tokenizes [content] for duplicate detection; [path] only names the
-  /// parse target. Unparseable content returns null (see above).
-  static List<SourceToken>? _parse(
-    /// Source text to tokenize.
-    String content,
-
-    /// Path the content came from; used for parse diagnostics only.
-    String path,
-  ) {
-    try {
-      final result = parseString(
-        content: content,
-        path: path,
-        // Broken input must not crash the plugin: parse-only recovery
-        // keeps the token chain sane (family precedent).
-        throwIfDiagnostics: false,
-      );
-      return extractTokens(result.unit);
-    } catch (_) {
-      return null;
+  /// Builds the inverted index from the surviving entries.
+  void _applyEntriesToIndex() {
+    for (final entry in _entries.values) {
+      _addToIndex(entry.grams);
     }
   }
 
@@ -336,123 +330,6 @@ class DuplicateStore {
       }
     }
   }
-
-  /// The entry file for [path] under `.pqt-cache/entries/`.
-  File _entryFileFor(
-    /// File path whose entry file is wanted.
-    String path,
-  ) {
-    return File(p.join(_entriesDir.path, '${_pathHash(path)}.json'));
-  }
-
-  /// Canonical map key / hash input for [path]: absolute, normalized
-  /// separators, and (on Windows) case-folded, so `Lib/A.dart` and
-  /// `lib/a.dart` — the SAME file on a case-insensitive filesystem —
-  /// share one entry. `p.canonicalize` preserves case, hence the
-  /// explicit fold.
-  static String _canonicalKey(
-    /// File path to canonicalize.
-    String path,
-  ) {
-    final canonical = p.canonicalize(path);
-    return Platform.isWindows ? canonical.toLowerCase() : canonical;
-  }
-
-  /// Hash-based entry file name: safe for paths with spaces, unicode, `#`
-  /// and friends (PLAN section 7). The entry's real path lives inside the
-  /// JSON. 63 bits (16 hex digits): a collision would overwrite one
-  /// entry with another — astronomically unlikely and self-healing
-  /// (both files re-record when next analyzed).
-  static String _pathHash(
-    /// File path to canonicalize and hash.
-    String path,
-  ) =>
-      stableHash(_canonicalKey(path))
-          .toUnsigned(63)
-          .toRadixString(16)
-          .padLeft(16, '0');
-
-  // A locked/read-only cache target degrades to in-memory-only (the old
-  // entry survives; the next load converges via rescan).
-  // ignore: pqt_dart/pqt_swallowed_errors
-  /// Atomically persists [entry]; on failure degrades to in-memory-only
-  /// (see above).
-  void _writeEntry(
-    /// Entry to persist to disk.
-    _Entry entry,
-  ) {
-    final file = _entryFileFor(entry.path);
-    final tmp = File('${file.path}.tmp');
-    try {
-      file.parent.createSync(recursive: true);
-      tmp.writeAsStringSync(jsonEncode(entry.toJson()));
-      // tmp+rename: readers see the old or the new entry, never a partial
-      // one (probe-verified on Windows). A locked target throws — caught
-      // below; the old entry survives and the next load converges via
-      // rescan.
-      tmp.renameSync(file.path);
-    } catch (_) {
-      // Locked / read-only / ...: degrade to in-memory-only.
-      try {
-        if (tmp.existsSync()) tmp.deleteSync();
-      } catch (_) {
-        // Nothing sane to do.
-      }
-    }
-  }
-
-  /// Last modified time of [path] in epoch ms; null if stat failed.
-  static int? _mtimeMs(
-    /// File path to stat.
-    String path,
-  ) {
-    try {
-      return File(path).lastModifiedSync().millisecondsSinceEpoch;
-    } on FileSystemException {
-      return null;
-    }
-  }
-
-  /// Byte length of [path]; null if stat failed.
-  static int? _size(
-    /// File path to stat.
-    String path,
-  ) {
-    try {
-      return File(path).lengthSync();
-    } on FileSystemException {
-      return null;
-    }
-  }
-
-  /// Reads [path] as lenient UTF-8 text; null on filesystem errors.
-  static String? _readQuietly(
-    /// File path to read.
-    String path,
-  ) {
-    try {
-      // Explicit UTF-8 with lenient decoding: non-UTF8 bytes (PLAN
-      // section 7) become replacement characters instead of throwing;
-      // the fingerprint stays deterministic.
-      return utf8.decode(File(path).readAsBytesSync(), allowMalformed: true);
-    } on FileSystemException {
-      return null;
-    }
-  }
-
-  // Best-effort delete: the self-heal is opportunistic.
-  // ignore: pqt_dart/pqt_swallowed_errors
-  /// Best-effort deletes [file]; failures are ignored.
-  static void _deleteQuietly(
-    /// File to delete.
-    File file,
-  ) {
-    try {
-      file.deleteSync();
-    } on FileSystemException {
-      // Nothing sane to do.
-    }
-  }
 }
 
 /// Process-wide stores, one per project root (mirrors the config store).
@@ -461,6 +338,232 @@ final Map<String, DuplicateStore> _duplicateStores = {};
 /// Returns the [DuplicateStore] for [rootPath], creating it on first use.
 DuplicateStore duplicateStoreFor(String rootPath) =>
     _duplicateStores.putIfAbsent(rootPath, () => DuplicateStore(rootPath));
+
+// ---------------------------------------------------------------------------
+// Top-level private helpers (P4).
+//
+// Every path/stat/IO primitive the store needs lives here as a top-level
+// function: each is a pure function of its arguments, so hosting them
+// outside the class keeps [DuplicateStore]'s member set state-owning only
+// (one cohesion component) and keeps their calls out of the class's
+// response set.
+// ---------------------------------------------------------------------------
+
+/// The cache directory at the project root [rootPath].
+Directory _cacheDir(
+  /// Project root the cache directory sits under.
+  String rootPath,
+) => Directory(p.join(rootPath, DuplicateStore.cacheDirName));
+
+/// The entry directory inside [DuplicateStore.cacheDirName] under
+/// [rootPath].
+Directory _entriesDir(
+  /// Project root the entry directory sits under.
+  String rootPath,
+) => Directory(p.join(_cacheDir(rootPath).path, DuplicateStore.entriesDirName));
+
+/// The entry file for [path] under `.pqt-cache/entries/`.
+File _entryFileFor(
+  /// Project root the entry lives under.
+  String rootPath,
+
+  /// File path whose entry file is wanted.
+  String path,
+) {
+  return File(p.join(_entriesDir(rootPath).path, '${_pathHash(path)}.json'));
+}
+
+/// Lists the entry [File]s under [dir]; an unreadable directory degrades
+/// to an empty list — cache problems never crash analysis.
+List<File> _collectFileStates(
+  /// Entry directory to list.
+  Directory dir,
+) {
+  try {
+    return dir.listSync().whereType<File>().toList();
+  } on FileSystemException {
+    return const <File>[]; // unreadable directory: degrade to empty
+  }
+}
+
+/// Reads and parses one entry [file]; returns null when unreadable or
+/// corrupt — the caller treats null as "no fingerprint" and self-heals
+/// by deleting the file. Narrowed from the former bare catch: the only
+/// throws in reach are FileSystemException and decoding's
+/// FormatException (both Exceptions), and [_Entry.tryParse] guards its
+/// own decoding.
+_Entry? _parseEntryFile(
+  /// Entry file to read and parse.
+  File file,
+) {
+  try {
+    return _Entry.tryParse(file.readAsStringSync());
+  } on Exception {
+    return null;
+  }
+}
+
+/// Atomically persists [entry] for the project rooted at [rootPath]; on
+/// failure degrades to in-memory-only: a locked or read-only cache target
+/// leaves the old entry in place and the next load converges via rescan.
+void _writeEntry(
+  /// Project root whose `.pqt-cache` receives the entry.
+  String rootPath,
+
+  /// Entry to persist to disk.
+  _Entry entry,
+) {
+  final file = _entryFileFor(rootPath, entry.path);
+  final tmp = File('${file.path}.tmp');
+  try {
+    file.parent.createSync(recursive: true);
+    tmp.writeAsStringSync(jsonEncode(entry.toJson()));
+    // tmp+rename: readers see the old or the new entry, never a partial
+    // one (probe-verified on Windows). A locked target throws — caught
+    // below; the old entry survives and the next load converges via
+    // rescan.
+    tmp.renameSync(file.path);
+  } on Exception {
+    // Locked / read-only / ...: degrade to in-memory-only. The try body's
+    // only throws are the three sync IO calls' FileSystemException (an
+    // Exception); jsonEncode cannot throw here — every value is natively
+    // encodable and acyclic. The tmp cleanup is itself best-effort.
+    _deleteQuietly(tmp);
+  }
+}
+
+/// Re-tokenizes [path] (parse-only) under [minTokens]; returns null
+/// (and leaves the caller to drop the entry) when unreadable or
+/// unparseable.
+_Entry? _rescanEntry(
+  /// File to re-tokenize from disk.
+  String path,
+
+  /// The k-gram size for the fresh fingerprints.
+  int minTokens, {
+
+  /// Pre-read content; skips the disk read when supplied.
+  String? content,
+}) {
+  final text = content ?? _readQuietly(path);
+  if (text == null) return null;
+  final tokens = _parseTokens(text, path);
+  if (tokens == null) return null;
+  return _Entry(
+    _EntrySpec(
+      path,
+      minTokens,
+      _FileStat(stableHash(text), _mtimeMs(path), _size(path)),
+      computeGrams(tokens, minTokens),
+    ),
+  );
+}
+
+/// Tokenizes [content] for duplicate detection; [path] only names the
+/// parse target. Unparseable content returns null (the caller treats it
+/// as "no fingerprint"): never crash the analysis.
+List<SourceToken>? _parseTokens(
+  /// Source text to tokenize.
+  String content,
+
+  /// Path the content came from; used for parse diagnostics only.
+  String path,
+) {
+  try {
+    final result = parseString(
+      content: content,
+      path: path,
+      // Broken input must not crash the plugin: parse-only recovery
+      // keeps the token chain sane (family precedent).
+      throwIfDiagnostics: false,
+    );
+    return extractTokens(result.unit);
+  } on Exception {
+    return null;
+  }
+}
+
+/// Canonical map key / hash input for [path]: absolute, normalized
+/// separators, and (on Windows) case-folded, so `Lib/A.dart` and
+/// `lib/a.dart` — the SAME file on a case-insensitive filesystem —
+/// share one entry. `p.canonicalize` preserves case, hence the
+/// explicit fold.
+String _canonicalKey(
+  /// File path to canonicalize.
+  String path,
+) {
+  final canonical = p.canonicalize(path);
+  return Platform.isWindows ? canonical.toLowerCase() : canonical;
+}
+
+/// Hash-based entry file name: safe for paths with spaces, unicode, `#`
+/// and friends (PLAN section 7). The entry's real path lives inside the
+/// JSON. 63 bits (16 hex digits): a collision would overwrite one
+/// entry with another — astronomically unlikely and self-healing
+/// (both files re-record when next analyzed).
+String _pathHash(
+  /// File path to canonicalize and hash.
+  String path,
+) =>
+    stableHash(_canonicalKey(path))
+        .toUnsigned(63)
+        .toRadixString(16)
+        .padLeft(16, '0');
+
+/// Last modified time of [path] in epoch ms; null if stat failed.
+int? _mtimeMs(
+  /// File path to stat.
+  String path,
+) {
+  try {
+    return File(path).lastModifiedSync().millisecondsSinceEpoch;
+  } on FileSystemException {
+    return null;
+  }
+}
+
+/// Byte length of [path]; null if stat failed.
+int? _size(
+  /// File path to stat.
+  String path,
+) {
+  try {
+    return File(path).lengthSync();
+  } on FileSystemException {
+    return null;
+  }
+}
+
+/// Reads [path] as lenient UTF-8 text; null on filesystem errors.
+String? _readQuietly(
+  /// File path to read.
+  String path,
+) {
+  try {
+    // Explicit UTF-8 with lenient decoding: non-UTF8 bytes (PLAN
+    // section 7) become replacement characters instead of throwing;
+    // the fingerprint stays deterministic.
+    return utf8.decode(File(path).readAsBytesSync(), allowMalformed: true);
+  } on FileSystemException {
+    return null;
+  }
+}
+
+/// Best-effort deletes [file], reporting whether the delete happened;
+/// failures are ignored — the self-heal is opportunistic, and the next
+/// load converges. A missing file simply throws FileSystemException,
+/// which this reports as false.
+bool _deleteQuietly(
+  /// File to delete.
+  File file,
+) {
+  try {
+    file.deleteSync();
+    return true;
+  } on FileSystemException {
+    return false;
+  }
+}
 
 /// One file's fingerprint record, as stored in `.pqt-cache/entries/`.
 class _Entry {
@@ -482,26 +585,18 @@ class _Entry {
   /// k-grams of the file's tokens at [minTokens].
   final List<int> grams;
 
-  /// Builds an entry from one file's fingerprint fields.
-  _Entry({
-    /// Absolute file path this fingerprint describes.
-    required this.path,
-
-    /// Minimum token count used when computing [grams].
-    required this.minTokens,
-
-    /// Hash of the file content; null if the file was unreadable.
-    required this.contentHash,
-
-    /// Last modified time in epoch ms; null if unavailable.
-    required this.mtimeMs,
-
-    /// Byte length of the file; null if unavailable.
-    required this.size,
-
-    /// k-grams of the file's tokens at [minTokens].
-    required this.grams,
-  });
+  /// Builds an entry from the bundled fingerprint fields [spec] — the
+  /// parameter object that keeps this constructor under the
+  /// argument-count limit.
+  _Entry(
+    /// Bundled fingerprint fields for one file.
+    _EntrySpec spec,
+  ) : path = spec.path,
+      minTokens = spec.minTokens,
+      contentHash = spec.stat.contentHash,
+      mtimeMs = spec.stat.mtimeMs,
+      size = spec.stat.size,
+      grams = spec.grams;
 
   /// Parses an entry file; returns null when the JSON is corrupt or a
   /// field has the wrong shape (self-heal: the caller deletes the file).
@@ -516,29 +611,8 @@ class _Entry {
       // format bumped are ignored -- the caller deletes them and the
       // file re-records under the current format.
       if (decoded['formatVersion'] != fingerprintFormatVersion) return null;
-      final path = decoded['path'];
-      final minTokens = decoded['minTokens'];
-      final contentHash = decoded['contentHash'];
-      final mtimeMs = decoded['mtimeMs'];
-      final size = decoded['size'];
-      final grams = decoded['grams'];
-      if (path is! String || path.isEmpty) return null;
-      if (minTokens is! int || minTokens < 1) return null;
-      if (contentHash != null && contentHash is! int) return null;
-      if (mtimeMs != null && mtimeMs is! int) return null;
-      if (size != null && size is! int) return null;
-      if (grams is! List) return null;
-      for (final g in grams) {
-        if (g is! int) return null;
-      }
-      return _Entry(
-        path: path,
-        minTokens: minTokens,
-        contentHash: contentHash as int?,
-        mtimeMs: mtimeMs as int?,
-        size: size as int?,
-        grams: grams.cast<int>(),
-      );
+      final spec = _specFromFields(decoded);
+      return spec == null ? null : _Entry(spec);
     } on Exception {
       return null;
     }
@@ -564,11 +638,114 @@ class _Entry {
     /// New byte length; null if stat failed.
     int? size,
   ) => _Entry(
-    path: path,
-    minTokens: minTokens,
-    contentHash: contentHash,
-    mtimeMs: mtimeMs,
-    size: size,
-    grams: grams,
+    _EntrySpec(path, minTokens, _FileStat(contentHash, mtimeMs, size), grams),
   );
+}
+
+/// The stat/content-state triple of an entry: the values the store's
+/// unchanged-file checks compare — the content hash and the file stat.
+/// Bundling them keeps the entry builders under the argument-count limit.
+class _FileStat {
+  /// Hash of the file content; null if the file was unreadable.
+  final int? contentHash;
+
+  /// Last modified time in epoch ms; null if unavailable.
+  final int? mtimeMs;
+
+  /// Byte length of the file; null if unavailable.
+  final int? size;
+
+  /// Bundles the three stat values.
+  const _FileStat(
+    /// Hash of the file content; null if the file was unreadable.
+    this.contentHash,
+
+    /// Last modified time in epoch ms; null if unavailable.
+    this.mtimeMs,
+
+    /// Byte length of the file; null if unavailable.
+    this.size,
+  );
+}
+
+/// One file's fingerprint fields bundled into a single value — the
+/// parameter object behind [_Entry]'s constructor and every entry
+/// builder in the store.
+class _EntrySpec {
+  /// Absolute file path this fingerprint describes.
+  final String path;
+
+  /// Minimum token count used when computing [grams].
+  final int minTokens;
+
+  /// The content-hash / stat triple for the unchanged-file checks.
+  final _FileStat stat;
+
+  /// k-grams of the file's tokens at [minTokens].
+  final List<int> grams;
+
+  /// Bundles the fingerprint fields.
+  const _EntrySpec(
+    /// Absolute file path this fingerprint describes.
+    this.path,
+
+    /// Minimum token count used when computing [grams].
+    this.minTokens,
+
+    /// The content-hash / stat triple for the unchanged-file checks.
+    this.stat,
+
+    /// k-grams of the file's tokens at [minTokens].
+    this.grams,
+  );
+}
+
+/// Validates the six raw JSON field values of an entry map and bundles
+/// the well-shaped ones into an [_EntrySpec]; returns null when ANY
+/// field has the wrong shape. The map-shape and version gates are the
+/// caller's (see [_Entry.tryParse]).
+_EntrySpec? _specFromFields(
+  /// Decoded entry JSON (map shape and version already gated).
+  Map<String, dynamic> decoded,
+) {
+  final path = decoded['path'];
+  final minTokens = decoded['minTokens'];
+  final contentHash = decoded['contentHash'];
+  final mtimeMs = decoded['mtimeMs'];
+  final size = decoded['size'];
+  final grams = decoded['grams'];
+  if (path is! String || path.isEmpty) return null;
+  if (minTokens is! int || minTokens < 1) return null;
+  if (!_nullOrInt(contentHash)) return null;
+  if (!_nullOrInt(mtimeMs)) return null;
+  if (!_nullOrInt(size)) return null;
+  final ints = _intList(grams);
+  if (ints == null) return null;
+  return _EntrySpec(
+    path,
+    minTokens,
+    _FileStat(contentHash as int?, mtimeMs as int?, size as int?),
+    ints,
+  );
+}
+
+/// True when [value] is null or an [int] — the shape gate for the
+/// entry's optional stat fields (null = "unavailable", per the entry
+/// format).
+bool _nullOrInt(
+  /// Raw JSON value to check.
+  Object? value,
+) => value == null || value is int;
+
+/// [value] as a [List] whose every element is an [int]; null otherwise
+/// — the entry format's gram-list shape gate.
+List<int>? _intList(
+  /// Raw JSON value to check.
+  Object? value,
+) {
+  if (value is! List) return null;
+  for (final g in value) {
+    if (g is! int) return null;
+  }
+  return value.cast<int>();
 }
