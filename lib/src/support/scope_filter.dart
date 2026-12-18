@@ -115,10 +115,7 @@ bool _globFrom(
   while (pi < pattern.length && si < path.length) {
     if (pattern[pi] == '**') {
       // Consume zero or more path segments, then retry the tail.
-      for (var skip = si; skip <= path.length; skip++) {
-        if (_matchesGlob(pattern, path, pi + 1, skip, failed)) return true;
-      }
-      return false;
+      return _expandDoubleStar(pattern, path, pi, si, failed);
     }
     if (!_matchesSegment(pattern[pi], path[si])) return false;
     pi++;
@@ -130,6 +127,33 @@ bool _globFrom(
     pi++;
   }
   return pi == pattern.length && si == path.length;
+}
+
+/// Expands one `**` pattern segment at [pi]: consumes zero or more path
+/// segments from [si] onward and retries the pattern tail from each
+/// candidate position, returning whether any retry matched. [failed] is
+/// threaded for the memoized entry point [_matchesGlob], which every
+/// retry routes back through.
+bool _expandDoubleStar(
+  /// Pattern segments; `**` spans zero or more path segments.
+  List<String> pattern,
+
+  /// Slash-split path segments being matched.
+  List<String> path,
+
+  /// Index of the `**` pattern segment being expanded.
+  int pi,
+
+  /// Index of the first candidate path segment `**` may consume.
+  int si,
+
+  /// The memo of [_matchesGlob]; retries re-enter it there.
+  Set<int> failed,
+) {
+  for (var skip = si; skip <= path.length; skip++) {
+    if (_matchesGlob(pattern, path, pi + 1, skip, failed)) return true;
+  }
+  return false;
 }
 
 /// Single-segment wildcard match: `*` = any run of characters, `?` =

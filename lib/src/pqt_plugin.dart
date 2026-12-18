@@ -1,5 +1,6 @@
 import 'package:analysis_server_plugin/plugin.dart';
 import 'package:analysis_server_plugin/registry.dart';
+import 'package:analyzer/analysis_rule/analysis_rule.dart';
 
 import 'rules/argument_count_rule.dart';
 import 'rules/await_in_loop_rule.dart';
@@ -41,13 +42,15 @@ void _registerComplexityGates(
   /// The plugin registry that receives the gate registrations.
   PluginRegistry registry,
 ) {
-  registry.registerWarningRule(ArgumentCountRule());
-  registry.registerWarningRule(CognitiveComplexityRule());
-  registry.registerWarningRule(CouplingRule());
-  registry.registerWarningRule(CyclomaticComplexityRule());
-  registry.registerWarningRule(HalsteadVolumeRule());
-  registry.registerWarningRule(MaintainabilityIndexRule());
-  registry.registerWarningRule(StatementCountRule());
+  _registerWarningRules(registry, [
+    ArgumentCountRule(),
+    CognitiveComplexityRule(),
+    CouplingRule(),
+    CyclomaticComplexityRule(),
+    HalsteadVolumeRule(),
+    MaintainabilityIndexRule(),
+    StatementCountRule(),
+  ]);
 }
 
 /// Registers the gates that score how a declaration is built: call
@@ -57,12 +60,14 @@ void _registerStructureGates(
   /// The plugin registry that receives the gate registrations.
   PluginRegistry registry,
 ) {
-  registry.registerWarningRule(CallNestingRule());
-  registry.registerWarningRule(ClassCohesionRule());
-  registry.registerWarningRule(DuplicationRule());
-  registry.registerWarningRule(NestingRule());
-  registry.registerWarningRule(ResponseForClassRule());
-  registry.registerWarningRule(SlocRule());
+  _registerWarningRules(registry, [
+    CallNestingRule(),
+    ClassCohesionRule(),
+    DuplicationRule(),
+    NestingRule(),
+    ResponseForClassRule(),
+    SlocRule(),
+  ]);
 }
 
 /// Registers the per-declaration hygiene gates: await placement, debt
@@ -72,11 +77,27 @@ void _registerHygieneGates(
   /// The plugin registry that receives the gate registrations.
   PluginRegistry registry,
 ) {
-  registry.registerWarningRule(AwaitInLoopRule());
-  registry.registerWarningRule(DebtMarkersRule());
-  registry.registerWarningRule(DocCommentRule());
-  registry.registerWarningRule(FlagArgumentsRule());
-  registry.registerWarningRule(SwallowedErrorsRule());
-  // Infrastructure, not a gate: surfaces an unusable pqt_dart.yaml.
-  registry.registerWarningRule(ConfigErrorRule());
+  _registerWarningRules(registry, [
+    AwaitInLoopRule(),
+    DebtMarkersRule(),
+    DocCommentRule(),
+    FlagArgumentsRule(),
+    SwallowedErrorsRule(),
+    // Infrastructure, not a gate: surfaces an unusable pqt_dart.yaml.
+    ConfigErrorRule(),
+  ]);
+}
+
+/// Registers every rule in [rules] as a warning gate on [registry],
+/// one registration per rule in list order.
+void _registerWarningRules(
+  /// The plugin registry that receives the gate registrations.
+  PluginRegistry registry,
+
+  /// The rules to register, in the order they should be registered.
+  List<AbstractAnalysisRule> rules,
+) {
+  for (final rule in rules) {
+    registry.registerWarningRule(rule);
+  }
 }
