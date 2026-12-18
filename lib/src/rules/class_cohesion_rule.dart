@@ -387,7 +387,12 @@ class _Visitor extends SimpleAstVisitor<void> {
     Iterable<ClassMember> members,
   ) => members
       .whereType<MethodDeclaration>()
-      .where((method) => !method.isStatic)
+      .where(
+        (
+          /// The member whose static-ness is tested.
+          MethodDeclaration method,
+        ) => !method.isStatic,
+      )
       .toList();
 
   /// Returns [node]'s own [InstanceElement], or `null` when the

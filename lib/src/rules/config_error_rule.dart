@@ -2,13 +2,13 @@ import 'package:analyzer/analysis_rule/analysis_rule.dart';
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/error/error.dart';
 import 'package:analyzer/source/source_range.dart';
 
 import '../config_store.dart';
 import '../pqt_config_access.dart';
+import '../support/rule_scaffold.dart';
 
 /// Reports an unusable `pqt_dart.yaml` as a diagnostic.
 ///
@@ -134,18 +134,10 @@ class _Visitor extends SimpleAstVisitor<void> {
     // of the claiming unit re-reports. The anchor stays the reporting
     // unit's first code token.
     if (!rule._claimReportSlot(_context.definingUnit.file.path)) return;
-    // Report at the first code token; a file without code reports at 0.
-    Token? anchor;
-    for (Token? token = node.beginToken; token != null; token = token.next) {
-      if (token.type == TokenType.EOF) break;
-      // Comments are not part of the main token chain; the guards keep
-      // the walk exact even if that ever changes, and skip synthetic
-      // tokens (no source position).
-      if (token is CommentToken) continue;
-      if (token.offset < 0) continue;
-      anchor = token;
-      break;
-    }
+    // Report at the first code token (shared scaffold walk; its guards
+    // skip comments and synthetic tokens); a file without code reports
+    // at 0.
+    final anchor = firstCodeToken(node);
     if (anchor != null) {
       rule.reportAtToken(anchor, arguments: [message]);
     } else {

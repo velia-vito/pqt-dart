@@ -52,6 +52,12 @@ import '../pqt_config_access.dart';
 /// (regular, field-formal and super). Extension types participate in the
 /// adjacency check only: their name API is not stable enough to identify
 /// a private name reliably.
+///
+/// Super formal parameters are exempt: analyzer 14.x does not attach a
+/// doc comment to the super formal AST node even when an adjacent `///`
+/// doc is present (measured), so the requirement is inexpressible in the
+/// AST — a constructor forwarding through super formals documents its
+/// parameters in the base class's field docs instead.
 class DocCommentRule extends AnalysisRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -260,12 +266,22 @@ class _Visitor extends SimpleAstVisitor<void> {
     FieldFormalParameter node,
   ) => _checkParameter(node);
 
-  /// Applies the doc-comment gate to a super formal parameter.
+  /// Exempts super formal parameters from the shared parameter check:
+  /// analyzer 14.x returns null documentationComment on a SuperFormal-
+  /// Parameter even when an adjacent `///` doc is present (measured),
+  /// so the requirement is inexpressible in the AST. The ctor semantics
+  /// are documented by the base class's field docs (e.g. PqtUnitVisitor).
   @override
   void visitSuperFormalParameter(
     /// The visited super formal parameter node.
     SuperFormalParameter node,
-  ) => _checkParameter(node);
+  ) {
+    // Super formal exemption (D2-W0 adjudication): the gate fired on
+    // the well-documented pilot _Visitor constructors (debt_markers
+    // 84/87/91, sloc 71/74/78) because the doc never attaches to the
+    // node; a requirement the AST cannot express is unenforceable, so
+    // super formals skip the check entirely.
+  }
 
   // -------------------------------------------------------------------
   // The two checks.
@@ -352,7 +368,8 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// Applies the doc-comment gate to a formal parameter [node]:
   /// adjacency is checked for a present doc comment, and missing ones
   /// are reported for private parameters and parameters of private or
-  /// local functions.
+  /// local functions. Super formal parameters never reach this check —
+  /// [visitSuperFormalParameter] exempts them at dispatch.
   void _checkParameter(
     /// The formal parameter node to check.
     AnnotatedNode node,

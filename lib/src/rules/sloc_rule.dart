@@ -1,14 +1,11 @@
-import 'package:analyzer/analysis_rule/analysis_rule.dart';
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/error/error.dart';
-import 'package:path/path.dart' as p;
 
 import '../config.dart';
-import '../pqt_config_access.dart';
+import '../support/rule_scaffold.dart';
 
 /// Reports files whose lines-of-code count exceeds the configured limit
 /// (`sloc.limit`, default 1000).
@@ -26,7 +23,7 @@ import '../pqt_config_access.dart';
 ///   every line it covers.
 ///
 /// The diagnostic is reported once per file, at the first code token.
-class SlocRule extends AnalysisRule {
+class SlocRule extends PqtGateRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_sloc',
@@ -35,20 +32,17 @@ class SlocRule extends AnalysisRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
-  /// The optional config override passed to the constructor; when
-  /// `null`, the project's `pqt_dart.yaml` is consulted instead.
-  final PqtConfig? _config;
-
   /// Creates the rule.
   ///
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
-  /// positional so the private field can use an initializing formal.
+  /// positional and forwards to the scaffold base class, which injects
+  /// it as the rule's config override.
   SlocRule([
     /// The optional config override, or `null` to consult the project's
     /// `pqt_dart.yaml` at analysis time.
-    this._config,
-  ]) : super(name: 'pqt_sloc', description: 'Lines of code per file.');
+    PqtConfig? config,
+  ]) : super('pqt_sloc', 'Lines of code per file.', config);
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -58,38 +52,30 @@ class SlocRule extends AnalysisRule {
     RuleVisitorRegistry registry,
     RuleContext context,
   ) {
-    final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('sloc') || !fileInScope(context, config)) {
-      return;
-    }
-    final limit = config.limit('sloc')!;
-    registry.addCompilationUnit(this, _Visitor(this, limit, context));
+    final config = openGateConfig(context, 'sloc');
+    if (config == null) return;
+    registry.addCompilationUnit(
+      this,
+      _Visitor(this, config.limit('sloc')!, context),
+    );
   }
 }
 
 /// Walks the unit's token chain and counts the lines touched by code
 /// tokens, reporting the unit when the count exceeds the limit.
-class _Visitor extends SimpleAstVisitor<void> {
-  /// The rule that reports the line-of-code violation.
-  final SlocRule rule;
-
-  /// The maximum number of code lines allowed per file.
-  final int limit;
-
-  /// The analysis context used to name the analyzed file in the
-  /// diagnostic.
-  final RuleContext context;
-
-  /// Binds the owning rule and the limit this visitor checks against.
+class _Visitor extends PqtUnitVisitor {
+  /// Binds the owning rule, the limit and the context via the scaffold
+  /// base class.
   _Visitor(
     /// The rule that reports the violation when the limit is exceeded.
-    this.rule,
+    super.rule,
 
     /// The maximum number of code lines allowed per file.
-    this.limit,
+    super.limit,
 
-    /// The analysis context used to name the analyzed file.
-    this.context,
+    /// The analysis context used to name the analyzed file in the
+    /// diagnostic.
+    super.context,
   );
 
   /// Reports the unit at its first code token when the number of lines
@@ -125,19 +111,8 @@ class _Visitor extends SimpleAstVisitor<void> {
     if (codeLines.length > limit && anchor != null) {
       rule.reportAtToken(
         anchor,
-        arguments: [_fileNameFor(context), codeLines.length, limit],
+        arguments: [fileNameFor(context), codeLines.length, limit],
       );
     }
   }
-}
-
-/// The message name for the file being analyzed: the visited unit's
-/// basename (the path [fileInScope] scopes by), or `File` when no path
-/// is available.
-String _fileNameFor(
-  /// The analysis context locating the visited unit.
-  RuleContext context,
-) {
-  final path = context.currentUnit?.file.path ?? context.definingUnit.file.path;
-  return path.isEmpty ? 'File' : p.basename(path);
 }

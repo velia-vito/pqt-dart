@@ -522,4 +522,100 @@ void main() {
 }
 ''');
   }
+
+  // ---------------------------------------------------------------------
+  // Super formal exemption (D2-W0 adjudication): analyzer 14.x never
+  // attaches a doc comment to super formal parameters, so the gate
+  // exempts them; regular and field formals in the same position still
+  // fire (over-skip guards).
+  // ---------------------------------------------------------------------
+
+  void test_super_formal_in_private_class_without_doc_is_clean() async {
+    // The private class makes the ctor parameters private API, but super
+    // formals are exempt — the base class's field docs carry the
+    // semantics. Pre-exemption this fired on every such parameter.
+    await assertNoDiagnostics('''
+class Base {
+  Base(this.gizmo);
+
+  final int gizmo;
+}
+
+/// Extends Base.
+class _Derived extends Base {
+  /// Creates the derived object.
+  _Derived(super.gizmo);
+}
+
+void main() {
+  _Derived(1).gizmo;
+}
+''');
+  }
+
+  void test_super_formal_with_adjacent_doc_is_clean() async {
+    // An adjacent `///` doc is present but never attaches to the AST
+    // node (the measured behaviour the exemption encodes): still clean.
+    await assertNoDiagnostics('''
+class Base {
+  Base(this.gizmo);
+
+  final int gizmo;
+}
+
+/// Extends Base.
+class _Derived extends Base {
+  /// Creates the derived object.
+  _Derived(
+    /// The base value.
+    super.gizmo,
+  );
+}
+
+void main() {
+  _Derived(1).gizmo;
+}
+''');
+  }
+
+  void test_regular_formal_in_private_class_still_fires() async {
+    // Over-skip guard: only super formals are exempt; a regular formal
+    // of a private class ctor is still private API.
+    final source = '''
+/// A private class.
+class _Holder {
+  /// Creates the holder.
+  _Holder(int widget);
+}
+
+void main() {
+  _Holder(1);
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('widget'), 'widget'.length),
+    ]);
+  }
+
+  void test_field_formal_in_private_class_still_fires() async {
+    // Over-skip guard: a field formal (`this.x` on the class's own
+    // field) is not a super formal and still fires when undocumented.
+    final source = '''
+/// A private class.
+class _Holder {
+  /// The stored value.
+  int widget;
+
+  /// Creates the holder.
+  _Holder(this.widget);
+}
+
+void main() {
+  _Holder(1);
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('this.widget') + 'this.'.length, 'widget'.length),
+    ]);
+  }
 }
