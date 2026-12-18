@@ -2,6 +2,8 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/source/source_range.dart';
 
+import 'function_metrics.dart';
+
 /// A source token relevant to fingerprinting: its lexeme and its exact
 /// position in the file.
 class SourceToken {
@@ -88,9 +90,11 @@ List<SourceToken> extractTokens(CompilationUnit unit) {
   ];
   for (Token? token = unit.beginToken; token != null; token = token.next) {
     if (token.type == TokenType.EOF) break;
-    if (token is CommentToken) continue;
-    if (token.offset < 0) continue; // synthetic: no source position
-    if (_insideAnyRange(token, directiveRanges)) continue;
+    // Comments hang off `precedingComments` (the walk still guards
+    // against them, debt_markers precedent), and synthetic tokens have
+    // no source position (NOTES.md) — one merged skip for both.
+    if (token is CommentToken || token.offset < 0) continue;
+    if (isInsideAnyRange(token, directiveRanges)) continue;
     tokens.add(
       SourceToken(
         token.lexeme,
@@ -103,22 +107,6 @@ List<SourceToken> extractTokens(CompilationUnit unit) {
   return tokens;
 }
 
-/// Whether [token]'s offset falls inside one of [ranges].
-bool _insideAnyRange(
-  /// The token whose position is tested.
-  Token token,
-
-  /// Candidate source ranges (directive spans) to test against.
-  List<SourceRange> ranges,
-) {
-  for (final range in ranges) {
-    if (token.offset >= range.offset && token.offset < range.end) {
-      return true;
-    }
-  }
-  return false;
-}
-
 /// Placeholder lexeme that every IDENTIFIER token hashes as (G1/P3):
 /// clone detection is about CODE SHAPE, not names — renaming an
 /// identifier must not change the file's fingerprints. The angle
@@ -129,12 +117,12 @@ const _identifierPlaceholder = '⟨id⟩';
 /// `i` through `i + k - 1` (inclusive). Returns `n - k + 1` grams; empty
 /// when `n < k` (a clone of at least k tokens cannot exist).
 ///
-/// Hashing is two-level: each token's lexeme is hashed once, then each
-/// window folds its tokens' hashes as 8-byte big-endian values. Per-token
-/// hashing makes token boundaries unambiguous (no separator injection),
-/// and the fixed-width fold keeps the per-file cost at O(n*k) cheap
-/// integer ops (PLAN section 7 performance budget) while staying
-/// collision-safe at 64 bits.
+/// Hashing is two-level: each token's lexeme is hashed once ([_tokenFingerprintHash]),
+/// then each window folds its tokens' hashes as 8-byte big-endian values
+/// ([_foldWindow]). Per-token hashing makes token boundaries unambiguous
+/// (no separator injection), and the fixed-width fold keeps the per-file
+/// cost at O(n*k) cheap integer ops (PLAN section 7 performance budget)
+/// while staying collision-safe at 64 bits.
 ///
 /// IDENTIFIER tokens hash as [_identifierPlaceholder] instead of their
 /// lexeme (G1/P3): renaming identifiers must not change fingerprints.
@@ -146,20 +134,43 @@ List<int> computeGrams(List<SourceToken> tokens, int k) {
   if (n < k) return const <int>[];
   final tokenHashes = List<int>.filled(n, 0);
   for (var i = 0; i < n; i++) {
-    final token = tokens[i];
-    tokenHashes[i] = stableHash(
-      token.isIdentifier ? _identifierPlaceholder : token.lexeme,
-    );
+    tokenHashes[i] = _tokenFingerprintHash(tokens[i]);
   }
   final grams = List<int>.filled(n - k + 1, 0);
   for (var start = 0; start <= n - k; start++) {
-    var hash = _fnvBasis;
-    for (var j = start; j < start + k; j++) {
-      for (var shift = 56; shift >= 0; shift -= 8) {
-        hash = (hash ^ ((tokenHashes[j] >> shift) & 0xff)) * _fnvPrime;
-      }
-    }
-    grams[start] = hash;
+    grams[start] = _foldWindow(tokenHashes, start, k);
   }
   return grams;
+}
+
+/// One token's fingerprint hash (G1/P3): IDENTIFIER tokens hash as
+/// [_identifierPlaceholder] instead of their lexeme — renaming
+/// identifiers must not change fingerprints — everything else hashes as
+/// its exact lexeme via [stableHash].
+int _tokenFingerprintHash(
+  /// The token whose lexeme is hashed.
+  SourceToken token,
+) => stableHash(token.isIdentifier ? _identifierPlaceholder : token.lexeme);
+
+/// FNV-1a fold of the k-token window beginning at [start]: each token's
+/// pre-hashed value is folded as 8-byte big-endian values, so token
+/// boundaries stay unambiguous (no separator injection) and the fold is
+/// collision-safe at 64 bits (PLAN section 7 performance budget).
+int _foldWindow(
+  /// The pre-hashed token values to fold.
+  List<int> tokenHashes,
+
+  /// Index of the window's first token in [tokenHashes].
+  int start,
+
+  /// The window width in tokens.
+  int k,
+) {
+  var hash = _fnvBasis;
+  for (var j = start; j < start + k; j++) {
+    for (var shift = 56; shift >= 0; shift -= 8) {
+      hash = (hash ^ ((tokenHashes[j] >> shift) & 0xff)) * _fnvPrime;
+    }
+  }
+  return hash;
 }
