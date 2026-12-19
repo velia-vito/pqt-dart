@@ -236,6 +236,64 @@ typedef _ConfigParts = ({
 });
 
 /// Default integer limit per gate, keyed by gate name.
+///
+/// Every value is evidence-backed; the full citation list lives in the
+/// README ("Default rationale" section). Per-gate sources:
+///
+/// - `cognitive` 15 — SonarSource S3776; G. Ann Campbell: borrowed 10 from
+///   cyclomatic complexity, found it "noisy", landed on 15 empirically
+///   (25 for C/C++). sonarsource.com/docs/CognitiveComplexity.pdf;
+///   community.sonarsource.com/t/s3776-reason-for-the-current-default-value-of-15/127103
+/// - `coupling` 10 — Microsoft Learn code-metrics quoting S2010: "These
+///   threshold values … are CBO = 9"; 10 is the nearest published optimum.
+///   learn.microsoft.com/en-us/visualstudio/code-quality/code-metrics-class-coupling
+/// - `cyclomatic_complexity` 10 — McCabe 1976; NASA/PROMISE and ICAI 2026
+///   tables both use 10 (strict end of the published 10–20 spread;
+///   JetBrains guidance: subjective, team-dependent).
+///   publikacio.uni-eszterhazy.hu/9437/1/ICAI2026-pp81-95.pdf
+/// - `argument_count` 5 — ICAI 2026 table: general threshold 5. Rice et al.
+///   (OOPSLA 2017, 200M lines at Google) motivate capping arity
+///   qualitatively. Stricter anchors exist (ESLint max-params 3).
+///   research.google/pubs/detecting-argument-selection-defects
+/// - `statement_count` 40 — NO published per-function standard exists.
+///   Nearest anchor: ESLint max-statements default 10
+///   (eslint.org/docs/latest/rules/max-statements). 40 is a deliberate
+///   loose pathology alarm, not a style target.
+/// - `halstead_volume` 1000 — NASA GSFC error-projection study treats
+///   Halstead volume above its critical level as error-prone
+///   (ntrs.nasa.gov citation 19820068864); NASA ISM table ≈1170.
+/// - `call_nesting` 4 — Linux kernel style §1 allows ≤3 levels; Zolo and
+///   common lint defaults sit at 4.
+///   github.com/torvalds/linux/blob/master/Documentation/process/coding-style.rst
+/// - `nesting` 4 — ESLint max-depth default 4; Zolo default 4 (published
+///   band 3–5); Torvalds stricter at 3.
+///   eslint.org/docs/latest/rules/max-depth
+/// - `sloc` 1000 — deliberate monster-file tripwire. Stricter published
+///   defaults exist (oxlint max-lines 300; DCM 60).
+///   oxc.rs/docs/guide/usage/linter/rules/eslint/max-lines
+/// - `maintainability_index` 40 — Coleman et al. (IEEE Computer 1994)
+///   bands 85/65 on the 0–171 scale rescale to ≈50/38; Microsoft's
+///   rescaled floor is 20. 40 sits between the rescaled yellow floor and
+///   green. ecs.csun.edu/~rlingard/comp589/ColemanPaper.pdf
+/// - `class_cohesion` 2 — LCOM4 (Hitz & Montazeri 1995); ICAI 2026 gives
+///   general threshold 1 (student 4). 2 = pragmatic middle: fires once a
+///   class splits into ≥2 further components.
+/// - `response_for_class` 50 — Chidamber & Kemerer 1994 definition;
+///   Embold's component-level default is 50 (DCM uses a stricter 40).
+///   docs.embold.io/metrics
+/// - `flag_arguments` 1 — Fowler "Flag Argument" (qualitative: avoid
+///   flags); Dart lint avoid_positional_boolean_parameters. No numeric
+///   standard; limit 0 is available (zero-allowed gate) as the strictest
+///   stance. martinfowler.com/bliki/FlagArgument.html
+/// - `debt_markers` 10 — NO canonical per-file cap exists. Observed
+///   worst-case file density ≈9 markers (microsoft/testfx#8053); 10
+///   leaves headroom over the worst observed file.
+/// - `await_in_loop` 0 — sequential awaits of independent work serialize
+///   latency (kjk, Essential Dart — Performance). Zero-allowed gate:
+///   strictest stance, "any await-in-loop merits a look".
+/// - `swallowed_errors` 0 — Dart lint empty_catches and clang-tidy
+///   bugprone-empty-catch both flag empty catches. Zero-allowed gate:
+///   strictest stance.
 const Map<String, int> _defaultLimits = <String, int>{
   'cognitive': 15,
   'coupling': 10,
@@ -265,9 +323,18 @@ const Set<String> _zeroAllowedGates = <String>{
 };
 
 /// Default ceiling for the duplicated-token share, in percent.
+///
+/// 5.0% is the strict end of the published typical band: clones research
+/// reports 5–15% duplicated share (cqse.eu "Practical Guide to Code
+/// Clones") and ~7.2% of LOC in OSS Java (Roy & Cordy, WCRE 2008).
+/// Appropriate strictness for a gate rather than a survey.
 const num _defaultDuplicationLimitPercent = 5.0;
 
 /// Default minimum token count for a duplicated-block report.
+///
+/// 50 tokens is mid-range of the clone-detection literature: corpus
+/// studies use minimum clone sizes of 30–100 tokens
+/// (arXiv:2006.15682).
 const int _defaultDuplicationMinTokens = 50;
 
 /// Spec keys every numeric gate accepts.
