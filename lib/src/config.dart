@@ -296,16 +296,19 @@ typedef _ConfigParts = ({
 ///   cyclomatic complexity, found it "noisy", landed on 15 empirically
 ///   (25 for C/C++). sonarsource.com/docs/CognitiveComplexity.pdf;
 ///   community.sonarsource.com/t/s3776-reason-for-the-current-default-value-of-15/127103
-/// - `coupling` 10 — Microsoft Learn code-metrics quoting S2010: "These
-///   threshold values … are CBO = 9"; 10 is the nearest published optimum.
+/// - `coupling` 10 — Microsoft Learn code-metrics quoting Shatnawi 2010
+///   (citation key S2010): "These threshold values … are CBO = 9"; 10 is
+///   the nearest published round value.
 ///   learn.microsoft.com/en-us/visualstudio/code-quality/code-metrics-class-coupling
 /// - `cyclomatic_complexity` 10 — McCabe 1976; NASA/PROMISE and ICAI 2026
 ///   tables both use 10 (strict end of the published 10–20 spread;
 ///   JetBrains guidance: subjective, team-dependent).
 ///   publikacio.uni-eszterhazy.hu/9437/1/ICAI2026-pp81-95.pdf
-/// - `argument_count` 5 — ICAI 2026 table: general threshold 5. Rice et al.
-///   (OOPSLA 2017, 200M lines at Google) motivate capping arity
-///   qualitatively. Stricter anchors exist (ESLint max-params 3).
+/// - `argument_count` 5 — ICAI 2026 table: general threshold 5. Rice,
+///   Aftandilian, Jaspan, Johnston, Pradel & Arroyo-Paredes (OOPSLA 2017,
+///   "Detecting Argument Selection Defects") report a marked rise in
+///   defects past five arguments, directly supporting 5. Stricter anchors
+///   exist (ESLint max-params 3).
 ///   research.google/pubs/detecting-argument-selection-defects
 /// - `statement_count` 40 — NO published per-function standard exists.
 ///   Nearest anchor: ESLint max-statements default 10
