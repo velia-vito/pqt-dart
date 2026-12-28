@@ -65,7 +65,9 @@ class MaintainabilityIndexRuleTest extends AnalysisRuleTest {
   // ---------------------------------------------------------------------
 
   void test_below_limit_violates() async {
-    _useLimit(76);
+    // Classical Halstead: add has N=9, n=5, V ~= 20.90, G=1, S=3 ->
+    // MI ~= 77.52 (fires below 78, clean at 77).
+    _useLimit(78);
     final source = '''
 int add(int a, int b) {
   return a + b;
@@ -77,7 +79,7 @@ int add(int a, int b) {
   }
 
   void test_at_or_above_limit_is_clean() async {
-    _useLimit(75);
+    _useLimit(77);
     await assertNoDiagnostics('''
 int add(int a, int b) {
   return a + b;
@@ -99,18 +101,21 @@ int add(int a, int b) {
   // ---------------------------------------------------------------------
 
   void test_minimal_body_violates_at_limit_85() async {
-    _useLimit(85);
+    // Classical Halstead: V = 3 * log2(3) ~= 4.75, G = 1, S = 1 ->
+    // MI ~= 88.56 (fires below 89, clean at 88).
+    _useLimit(89);
     final source = '''
 void noop() { sink(1); }
 void sink(int x) {}
 ''';
     await assertDiagnostics(source, [
       lint(source.indexOf('noop'), 'noop'.length),
+      lint(source.indexOf('sink(int'), 'sink'.length),
     ]);
   }
 
   void test_minimal_body_is_clean_at_limit_84() async {
-    _useLimit(84);
+    _useLimit(88);
     await assertNoDiagnostics('''
 void noop() { sink(1); }
 void sink(int x) {}

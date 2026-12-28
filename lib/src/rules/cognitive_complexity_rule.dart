@@ -267,6 +267,8 @@ void _scoreIfBranch(
   } else if (elseNode is IfElement) {
     _scoreIfBranch(state, _ifElementShape(elseNode), depth, isChained: true);
   } else if (elseNode != null) {
+    // Plain `else` adds a flat +1 per SonarSource Cognitive Complexity.
+    state.score += 1;
     _scoreNode(state, elseNode, depth + 1);
   }
 }

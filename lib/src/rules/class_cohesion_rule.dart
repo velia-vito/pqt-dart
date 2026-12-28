@@ -50,21 +50,28 @@ void _checkCohesion(
   reportClassWhenOver(gate, node, own, components);
 }
 
-/// Collects the names of [own]'s non-static, non-enum-constant fields.
+/// Collects the names of [own]'s real (non-static, non-enum-constant,
+/// non-getter/setter) instance fields.
 Set<String> _ownInstanceFields(
   /// Declaration element whose fields are scanned.
   InstanceElement own,
 ) {
   final fields = <String>{};
   for (final field in own.fields) {
-    if (field.isStatic || field.isEnumConstant) continue;
+    if (field.isStatic ||
+        field.isEnumConstant ||
+        field.isOriginGetterSetter ||
+        field.isOriginEnumValues) {
+      continue;
+    }
     final name = field.name;
     if (name != null) fields.add(name);
   }
   return fields;
 }
 
-/// Counts connected components of [methods] joined by shared [ownFields].
+/// Counts connected components (true LCOM4) of [methods] joined by shared
+/// [ownFields] accesses OR direct method-to-method calls within [own].
 int _countComponents(
   /// Instance methods of the declaration.
   List<MethodDeclaration> methods,
@@ -76,7 +83,10 @@ int _countComponents(
   Set<String> ownFields,
 ) {
   final byField = <String, List<int>>{};
+  final methodIndex = <MethodElement, int>{};
   for (var i = 0; i < methods.length; i++) {
+    final el = methods[i].declaredFragment?.element;
+    if (el is MethodElement) methodIndex[el] = i;
     for (final name in _accessedFields(methods[i], own, ownFields)) {
       byField.putIfAbsent(name, () => <int>[]).add(i);
     }
@@ -93,7 +103,40 @@ int _countComponents(
       _union(parent, indices[0], indices[k]);
     }
   }
+  for (var i = 0; i < methods.length; i++) {
+    _linkMethodCalls(methods[i], i, methodIndex, parent);
+  }
   return <int>{for (var i = 0; i < parent.length; i++) _find(parent, i)}.length;
+}
+
+/// Unions [callerIndex] with every own instance method invoked in [method].
+void _linkMethodCalls(
+  MethodDeclaration method,
+  int callerIndex,
+  Map<MethodElement, int> methodIndex,
+  List<int> parent,
+) {
+  void walk(AstNode node) {
+    if (node is MethodInvocation) {
+      final target = node.methodName.element;
+      if (target is MethodElement) {
+        final calleeIndex = methodIndex[target];
+        if (calleeIndex != null) _union(parent, callerIndex, calleeIndex);
+      }
+    } else if (node is SimpleIdentifier) {
+      final target = node.element;
+      if (target is MethodElement) {
+        final calleeIndex = methodIndex[target];
+        if (calleeIndex != null) _union(parent, callerIndex, calleeIndex);
+      }
+    }
+    if (node != method && isClassLikeDeclaration(node)) return;
+    for (final child in node.childEntities.whereType<AstNode>()) {
+      walk(child);
+    }
+  }
+
+  walk(method);
 }
 
 /// Collects names of [own]'s instance fields accessed inside [method].
