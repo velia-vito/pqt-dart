@@ -1,45 +1,19 @@
+import 'package:analyzer/analysis_rule/rule_context.dart';
+import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
 import 'function_gate.dart';
 
-/// Reports functions whose count of boolean-typed parameters (positional
-/// AND named) exceeds the configured limit (`flag_arguments.limit`,
-/// default 1).
+/// Reports functions whose boolean-parameter count exceeds the configured
+/// limits (`flag_arguments.limit`, default 1; optional `positional_limit`
+/// and `named_limit` split checks by parameter kind).
 ///
-/// Counting is resolution-based (family convention): a parameter counts
-/// when its RESOLVED element type is core `bool`. The `isDartCoreBool`
-/// semantics (probe-verified, NOTES.md):
-///
-/// * Nullable `bool?` COUNTS — a nullable boolean is still a flag.
-/// * Typedef'd booleans (`typedef Flag = bool`) COUNT: the resolved type
-///   is bool.
-/// * Field formals (`C(this.enabled)`) count through the field's type.
-/// * Container parameters (`List<bool>`, `Map<String, bool>`) and
-///   function types (`bool Function()`) do NOT count: the parameter type
-///   is not bool. Untyped parameters resolve to InvalidType and never
-///   count.
-///
-/// Scope = the function family: top-level functions, methods (setters
-/// included), constructors and standalone function expressions. Local
-/// functions are declarations and measure on their own; closures nested
-/// inside named declarations are never measured separately -- their
-/// parameters do NOT count toward the enclosing declaration either
-/// (locked by test_nested_closure_folds_away).
-///
-/// `@override` members are EXEMPT (T8-B3 adjudication): an override's
-/// parameter list is dictated by the base-class signature, so gating
-/// which bools it carries would demand an API change the override
-/// cannot make on its own.
-
-/// The standard lint `avoid_positional_boolean_parameters` covers
-/// positional bools only; this gate adds named parameters and a count
-/// limit (README notes the official lint).
-///
-/// Report location: family convention — the function/method name token,
-/// the constructor's errorRange (starts at the class name), the whole
-/// expression for standalone closures.
+/// Counting is resolution-based (`isDartCoreBool`): nullable `bool?`,
+/// typedef'd booleans, and field formals count; containers and function
+/// types do not. `@override` members are exempt. Primary constructors
+/// (Dart 3.13+) are measured like ordinary constructors.
 class FlagArgumentsRule extends PqtFunctionRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -51,6 +25,12 @@ class FlagArgumentsRule extends PqtFunctionRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
+  /// Positional-limit override captured for the active analysis run.
+  int? _positionalLimit;
+
+  /// Named-limit override captured for the active analysis run.
+  int? _namedLimit;
+
   /// Creates the rule with an optional injected configuration.
   FlagArgumentsRule([
     /// The configuration to use; when omitted, the project's `pqt_dart.yaml`
@@ -59,13 +39,24 @@ class FlagArgumentsRule extends PqtFunctionRule {
   ]) : super(
          'flag_arguments',
          code,
-         description: 'Boolean parameters (positional + named) per function.',
+         description: 'Boolean parameters (positional and named) per function.',
          config: config,
          check: _checkFlagArguments,
        );
+
+  @override
+  void registerNodeProcessors(
+    RuleVisitorRegistry registry,
+    RuleContext context,
+  ) {
+    final config = openGateConfig(context, gate);
+    _positionalLimit = config?.positionalLimit(gate);
+    _namedLimit = config?.namedLimit(gate);
+    super.registerNodeProcessors(registry, context);
+  }
 }
 
-/// Reports functions whose boolean-parameter count exceeds the limit.
+/// Reports functions whose boolean-parameter count exceeds configured limits.
 void _checkFlagArguments(
   /// The active gate state.
   FunctionGate gate,
@@ -76,21 +67,58 @@ void _checkFlagArguments(
   final parameters = shape.parameters;
   if (parameters == null) return;
   if (hasOverrideAnnotation(shape.owner)) return;
-  final count = _countBoolParameters(parameters);
-  if (count <= gate.limit) return;
-  reportFunctionMetric(gate, shape, count);
+  final rule = gate.rule as FlagArgumentsRule;
+  final posLimit = rule._positionalLimit;
+  final namedLimit = rule._namedLimit;
+  final (positional, named) = _countBoolParameters(parameters);
+  if (posLimit == null && namedLimit == null) {
+    final total = positional + named;
+    if (total > gate.limit) reportFunctionMetric(gate, shape, total);
+    return;
+  }
+  if (posLimit != null && positional > posLimit) {
+    _reportFlagLimit(gate, shape, '$positional positional', posLimit);
+  } else if (namedLimit != null && named > namedLimit) {
+    _reportFlagLimit(gate, shape, '$named named', namedLimit);
+  }
 }
 
-/// Counts the boolean-typed parameters of [parameters] - the gate's
-/// measured quantity.
-int _countBoolParameters(
+/// Reports a positional- or named-flag violation with its own [limit].
+void _reportFlagLimit(
+  FunctionGate gate,
+  FunctionShape shape,
+  String value,
+  int limit,
+) {
+  final name = shape.nameToken?.lexeme ?? 'function';
+  final range = shape.sourceRange;
+  final token = shape.nameToken;
+  final args = <Object>[name, value, limit];
+  if (range != null) {
+    gate.rule.reportAtSourceRange(range, arguments: args);
+  } else if (token != null && !token.isSynthetic) {
+    gate.rule.reportAtToken(token, arguments: args);
+  } else {
+    gate.rule.reportAtNode(shape.owner, arguments: args);
+  }
+}
+
+/// Counts `(positional, named)` boolean-typed parameters of [parameters].
+(int, int) _countBoolParameters(
   /// The parameter list to scan.
   FormalParameterList parameters,
 ) {
-  var count = 0;
+  var positional = 0;
+  var named = 0;
   for (final parameter in parameters.parameters) {
     final type = parameter.declaredFragment?.element.type;
-    if (type != null && type.isDartCoreBool) count++;
+    if (type != null && type.isDartCoreBool) {
+      if (parameter.isNamed) {
+        named++;
+      } else {
+        positional++;
+      }
+    }
   }
-  return count;
+  return (positional, named);
 }

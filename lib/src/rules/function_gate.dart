@@ -96,6 +96,7 @@ class PqtFunctionRule extends PqtLimitGateRule {
     registry.addFunctionDeclaration(this, visitor);
     registry.addMethodDeclaration(this, visitor);
     registry.addConstructorDeclaration(this, visitor);
+    registry.addPrimaryConstructorDeclaration(this, visitor);
     registry.addFunctionExpression(this, visitor);
   }
 }
@@ -161,6 +162,22 @@ class PqtFunctionVisitor extends SimpleAstVisitor<void> {
         node,
         body: node.body,
         parameters: node.parameters,
+        sourceRange: node.errorRange,
+      ),
+    );
+  }
+
+  @override
+  void visitPrimaryConstructorDeclaration(
+    /// The visited primary constructor.
+    PrimaryConstructorDeclaration node,
+  ) {
+    _gate.rule.check(
+      _gate,
+      FunctionShape(
+        node,
+        body: node.body,
+        parameters: node.formalParameters,
         sourceRange: node.errorRange,
       ),
     );

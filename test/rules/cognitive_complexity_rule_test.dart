@@ -484,9 +484,7 @@ int phi(Object? x, bool c) => switch (x) {
 
   void test_if_element_else_if_chain_scores() async {
     _useLimit(1);
-    // The if element earns +1 and the chained `else if` element +1 flat:
-    // E=2. Under the old semantics collection if-elements were not
-    // handled at all, so this scored 0 and was clean at limit 1.
+    // SonarSource Cognitive Complexity: if (+1), else if (+1), else (+1) = 3.
     final source = '''
 void xi(bool a, bool b) {
   final xs = [if (a) 1 else if (b) 2 else 3];
@@ -497,7 +495,7 @@ void xi(bool a, bool b) {
         source.indexOf('xi'),
         'xi'.length,
         messageContainsAll: [
-          'xi has a cognitive complexity of 2, exceeding the limit of 1.',
+          'xi has a cognitive complexity of 3, exceeding the limit of 1.',
         ],
       ),
     ]);

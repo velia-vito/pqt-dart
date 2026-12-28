@@ -7,6 +7,7 @@ import 'package:analyzer/error/error.dart';
 import '../config.dart';
 import '../support/rule_scaffold.dart';
 import 'class_gate.dart';
+import 'function_gate.dart';
 
 /// Enforces the doc-comment quality gate (delta-only: the checks existing
 /// lints do not cover).
@@ -281,6 +282,7 @@ void _checkParameter(
 ) {
   if (_handledAttachedDoc(state, node)) return;
   if (!state.checkPrivateDocs) return;
+  if (_isExemptInlineOrOverrideParameter(node)) return;
   final name = _nameToken(node);
   if (name != null && name.lexeme.startsWith('_')) {
     _report(state, node, 'a private declaration has no doc comment');
@@ -293,6 +295,23 @@ void _checkParameter(
           _isPrivate(enclosing))) {
     _report(state, node, 'a private declaration has no doc comment');
   }
+}
+
+/// Whether [param] belongs to an inline closure/lambda, an inline
+/// function type (`typedef` / callback signature), or an `@override`
+/// method whose signature is inherited from a supertype.
+bool _isExemptInlineOrOverrideParameter(AnnotatedNode param) {
+  final list = param.parent;
+  if (list is! FormalParameterList) return false;
+  final owner = list.parent;
+  if (owner is GenericFunctionType) return true;
+  if (owner is FunctionExpression && owner.parent is! FunctionDeclaration) {
+    return true;
+  }
+  if (owner is MethodDeclaration && hasOverrideAnnotation(owner)) {
+    return true;
+  }
+  return false;
 }
 
 /// The offset the doc comment must be adjacent to: the first metadata

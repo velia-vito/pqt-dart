@@ -512,4 +512,55 @@ void main() {
       matches(RegExp(r'^[0-9a-f]{16}\.json$')),
     );
   });
+
+  test('ensureLoaded discovers all in-scope files on a cold cache', () {
+    final pathA = pathIn('a.dart');
+    final pathB = pathIn('b.dart');
+    File(pathA).writeAsStringSync(aContent);
+    File(pathB).writeAsStringSync(bContent);
+    final cold = DuplicateStore(tempRoot.path);
+    cold.ensureLoaded(minTokens: 3, inScope: (_) => true);
+    expect(entryFiles(), hasLength(2));
+    for (final g in computeGrams(tokensOf(bContent), 3).toSet()) {
+      expect(cold.fileCountFor(g), greaterThanOrEqualTo(1));
+    }
+  });
+
+  test('ensureLoaded evicts deleted files even within the same session', () {
+    final pathA = pathIn('a.dart');
+    File(pathA).writeAsStringSync(aContent);
+    store.ensureLoaded(minTokens: 3, inScope: (_) => true);
+    store.recordFile(
+      path: pathA,
+      tokens: tokensOf(aContent),
+      minTokens: 3,
+      content: aContent,
+    );
+    final grams = computeGrams(tokensOf(aContent), 3).toSet();
+    expect(store.fileCountFor(grams.first), 1);
+    File(pathA).deleteSync();
+    store.ensureLoaded(minTokens: 3, inScope: (_) => true);
+    expect(store.fileCountFor(grams.first), 0);
+    expect(entryFiles(), isEmpty);
+  });
+
+  test('rescanning a modified file persists the updated entry to disk', () {
+    final pathA = pathIn('a.dart');
+    File(pathA).writeAsStringSync(aContent);
+    store.ensureLoaded(minTokens: 3);
+    store.recordFile(
+      path: pathA,
+      tokens: tokensOf(aContent),
+      minTokens: 3,
+      content: aContent,
+    );
+    final updated = '$bContent int extra = 42;';
+    File(pathA).writeAsStringSync(updated);
+    final reloaded = DuplicateStore(tempRoot.path);
+    reloaded.ensureLoaded(minTokens: 3);
+    final decoded = jsonDecode(
+      entryFiles().single.readAsStringSync(),
+    ) as Map<String, Object?>;
+    expect(decoded['contentHash'], stableHash(updated));
+  });
 }

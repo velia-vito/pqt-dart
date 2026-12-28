@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `pqt_class_sloc` gate (default limit 300).
+- `pqt_sync_in_async` and `pqt_unawaited_dependency` async safety gates
+  backed by `lib/src/support/async_analysis.dart` (default limit 0).
+- `pqt_magic_numbers` (default limit 0) and `pqt_ignore_budget` (default
+  limit 0, `pqt_only: true`).
+- Optional `positional_limit` and `named_limit` config overrides on
+  `argument_count` and `flag_arguments`.
+- Dart 3.13 `PrimaryConstructorDeclaration` support in `function_gate` and
+  `function_scope`.
+
+### Fixed
+
+- `pqt_duplication`: full-scope cold discovery, same-session pruning of
+  deleted/out-of-scope files, persistence of rescanned entries to disk, and
+  skipping uniform repetitive declaration/list windows (fingerprint v3).
+- `pqt_config_error`: per-package report latch instead of process-global.
+- `pqt_doc_comment`: exempt inline closure, `GenericFunctionType`, and
+  `@override` method parameters while keeping private declarations required.
+- `pqt_cognitive_complexity`: plain `else` adds flat +1 per SonarSource.
+- `pqt_class_cohesion`: exclude synthetic getter/setter fields and add
+  method-to-method call edges for true LCOM4.
+- `pqt_halstead_volume`: align `N` and `n` (exclude punctuation/non-operators
+  from both).
+- `pqt_await_in_loop`: exclude once-per-loop `for-in` iterables and C-style
+  `for` initializers.
+- Citations [3], [7], and [16] in `README.md` / `lib/src/config.dart`, plus
+  misplaced `codeLineCount` doc comment in `function_metrics.dart`.
+
 ## [1.0.0-rc] - 2026-12-29
 
 ### Added

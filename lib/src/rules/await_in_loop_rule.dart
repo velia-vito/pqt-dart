@@ -126,15 +126,51 @@ bool _isInsideLoop(
   /// The scope's own FunctionExpression wrapper, not a boundary.
   AstNode? ownFunctionExpression,
 ) {
+  AstNode child = awaitNode;
   for (
     AstNode? current = awaitNode.parent;
     current != null && current != scope;
-    current = current.parent
+    child = current, current = current.parent
   ) {
-    if (_isLoop(current)) return true;
+    if (_isLoop(current)) {
+      if (_isOncePerLoopHeader(current, child, awaitNode)) continue;
+      return true;
+    }
     if (_isFunctionBoundary(current) && current != ownFunctionExpression) {
       return false;
     }
+  }
+  return false;
+}
+
+/// Whether [awaitNode] sits in a loop header part that executes only once
+/// before iteration begins (`for (final x in await load())` iterable or a
+/// C-style `for`'s initializer).
+bool _isOncePerLoopHeader(AstNode loop, AstNode child, AstNode awaitNode) {
+  ForLoopParts? parts;
+  if (loop is ForStatement) {
+    parts = loop.forLoopParts;
+  } else if (loop is ForElement) {
+    parts = loop.forLoopParts;
+  }
+  if (parts == null || child != parts) return false;
+  if (parts is ForEachParts) {
+    return _isDescendantOrSelf(awaitNode, parts.iterable);
+  }
+  if (parts is ForPartsWithDeclarations) {
+    return _isDescendantOrSelf(awaitNode, parts.variables);
+  }
+  if (parts is ForPartsWithExpression) {
+    final init = parts.initialization;
+    return init != null && _isDescendantOrSelf(awaitNode, init);
+  }
+  return false;
+}
+
+/// Whether [node] is [ancestor] itself or contained inside it.
+bool _isDescendantOrSelf(AstNode node, AstNode ancestor) {
+  for (AstNode? current = node; current != null; current = current.parent) {
+    if (current == ancestor) return true;
   }
   return false;
 }

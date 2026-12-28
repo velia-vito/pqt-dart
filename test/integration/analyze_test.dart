@@ -23,6 +23,7 @@ import 'package:test/test.dart';
 /// fixture's pqt_dart.yaml tunes the limits so every gate trips exactly once
 /// with minimal code, and the manual verification run matched this map 1:1.
 const _dirtyExpected = <String, int>{
+  'pqt_ignore_budget': 1,
   'pqt_debt_markers': 1,
   // firstAwaits fires; secondAwaits suppresses its await-in-loop finding
   // with `// ignore: pqt_dart/pqt_await_in_loop` directly above the await.
@@ -30,8 +31,10 @@ const _dirtyExpected = <String, int>{
   'pqt_duplication': 1,
   'pqt_cognitive_complexity': 1,
   'pqt_nesting': 1,
+  'pqt_magic_numbers': 3,
   'pqt_flag_arguments': 1,
   'pqt_argument_count': 1,
+  'pqt_unawaited_dependency': 1,
   'pqt_swallowed_errors': 1,
   'pqt_class_cohesion': 1,
   'pqt_response_for_class': 1,
@@ -94,9 +97,9 @@ void main() {
       // Warning severity is fatal by default -> exit 2 (PLAN phase-1 proof).
       expect(result.exitCode, 2, reason: '${result.stdout}\n${result.stderr}');
       final output = result.stdout as String;
-      // Exactly the 10 predicted pqt_ warnings and nothing else: no
+      // Exactly the 15 predicted pqt_ warnings and nothing else: no
       // built-in diagnostics leak into the fixture.
-      expect(_diagnosticLines(output), 10);
+      expect(_diagnosticLines(output), 15);
       expect(_pqtCounts(output), _dirtyExpected);
     },
     timeout: const Timeout(Duration(minutes: 3)),

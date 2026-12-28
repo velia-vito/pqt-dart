@@ -24,8 +24,10 @@ import 'package:analyzer/source/source_range.dart';
 
 /// Halstead volume `V = N * log2(n)` of [declaration]'s token stream.
 ///
-/// N counts every token occurrence (comments and synthetic tokens
-/// excluded, nested named declarations excluded).
+/// N counts every operand and true-operator token occurrence (comments,
+/// synthetic tokens, punctuation/delimiters, non-operator keywords, and
+/// nested named declarations are excluded from both N and n so the
+/// published Halstead formula stays internally consistent).
 ///
 /// n counts distinct operand lexemes + distinct operator lexemes, where:
 ///
@@ -36,29 +38,27 @@ import 'package:analyzer/source/source_range.dart';
 ///   bitwise, shift, assignment and compound-assignment operators, `!`,
 ///   `++`/`--`, `?`, `??`/`??=`, `?.`, `is`/`as`, `[]=` (adjudicated as
 ///   an assignment operator), cascade `..`/`?..` and spread `...`/`...?`.
-/// * EVERYTHING ELSE counts toward N only — neither operand nor operator:
-///   punctuation/delimiters (`(`, `)`, `[`, `]`, `{`, `}`, `,`, `;`, `:`,
-///   `.`, `@`, `#`, backtick, backslash), `=>`, `[]` indexing,
-///   string-interpolation markers, and non-operator keywords (`final`,
-///   `var`, `return`, `this`, `super`, `if`, ...). This keeps the
-///   unskippable syntax bloat out of n.
+/// * EVERYTHING ELSE (punctuation/delimiters `(`, `)`, `[`, `]`, `{`, `}`,
+///   `,`, `;`, `:`, `.`, `@`, `#`, `=>`, `[]`, interpolation markers, and
+///   non-operator keywords) is excluded from both N and n.
 ///
 /// V is 0 when n = 0.
 double halsteadVolume(AstNode declaration) {
   // Nested named declarations keep their tokens out of this stream.
   final excluded = _nestedDeclarationRanges(declaration);
 
-  var length = 0; // N: total token occurrences.
+  var length = 0; // N: total operand + operator occurrences.
   final operandLexemes = <String>{};
   final operatorLexemes = <String>{};
 
   for (final token in _codeTokenStream(declaration, excluded)) {
     if (_isOperand(token)) {
       operandLexemes.add(token.lexeme);
+      length += 1;
     } else if (_isOperator(token)) {
       operatorLexemes.add(token.lexeme);
+      length += 1;
     }
-    length += 1;
   }
 
   // n: distinct operand lexemes + distinct operator lexemes.
@@ -80,14 +80,6 @@ double halsteadVolume(AstNode declaration) {
 /// nothing. Nested named declarations do not contribute; closures do.
 int cyclomaticComplexity(AstNode body) => _CyclomaticCounter().run(body);
 
-/// Lines of code in [declaration]'s span: the number of distinct lines
-/// occupied by CODE tokens ([unit] supplies the line map).
-///
-/// Counting semantics match `pqt_sloc`: blank lines and comment-only lines
-/// are excluded by construction (comments never join the token chain), a
-/// `//` inside a string is string content, and a token spanning several
-/// lines contributes every line it covers. Nested named declarations are
-/// excluded like in [halsteadVolume].
 /// Adds every line spanned by [token] into [lines].
 ///
 /// Skips synthetic tokens (negative offset) and zero-length tokens (no
@@ -111,6 +103,14 @@ bool recordCodeTokenLines(
   return true;
 }
 
+/// Lines of code in [declaration]'s span: the number of distinct lines
+/// occupied by CODE tokens ([unit] supplies the line map).
+///
+/// Counting semantics match `pqt_sloc`: blank lines and comment-only lines
+/// are excluded by construction (comments never join the token chain), a
+/// `//` inside a string is string content, and a token spanning several
+/// lines contributes every line it covers. Nested named declarations are
+/// excluded like in [halsteadVolume].
 int codeLineCount(AstNode declaration, CompilationUnit unit) {
   final lineInfo = unit.lineInfo;
   final excluded = _nestedDeclarationRanges(declaration);

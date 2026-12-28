@@ -280,19 +280,19 @@ void elseIf(int a, int b) {
   }
 
   void test_plain_else_earns_zero_over_two_if_baseline_clean() async {
-    // Two top-level ifs (+2) with a plain else hanging off the first: the
-    // else body earns nothing, so the fixture scores exactly 2.
+    // SonarSource Cognitive Complexity: two top-level ifs (+2) plus a
+    // plain else (+1 flat) score exactly 3.
     await _assertCleanAtLimit('''
 void plainElse(int a, int b) {
   if (a == b) {} else {}
   if (a == 1) {}
 }
-''', 2);
+''', 3);
   }
 
   void test_plain_else_earns_zero_over_two_if_baseline_fires() async {
-    // Two top-level ifs (+2) with a plain else hanging off the first: the
-    // else body earns nothing, so the fixture scores exactly 2.
+    // SonarSource Cognitive Complexity: two top-level ifs (+2) plus a
+    // plain else (+1 flat) score 3, firing at limit 2.
     await _assertFiresAtLimit(
       '''
 void plainElse(int a, int b) {

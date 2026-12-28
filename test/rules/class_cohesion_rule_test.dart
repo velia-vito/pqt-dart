@@ -483,4 +483,30 @@ class Iota {
 }
 ''');
   }
+
+  void test_extension_with_explicit_getters_is_fieldless_skipped() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+extension ExGetters on int {
+  int get a => this + 1;
+  int get b => this + 2;
+  int get c => this + 3;
+}
+''');
+  }
+
+  void test_method_call_edge_connects_components_lcom4() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Caller {
+  int x = 0;
+
+  void entry() => helper();
+
+  void helper() {
+    x++;
+  }
+}
+''');
+  }
 }

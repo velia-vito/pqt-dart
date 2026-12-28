@@ -58,12 +58,17 @@ which are fatal by default).
 | `pqt_nesting` | control-flow block depth; `else if` adds no level | ≤ 4 |
 | `pqt_doc_comment` | doc-comment adjacency; existence for private/local named functions | any bad doc |
 | `pqt_sloc` | lines of code per file (blank/comment-only lines excluded) | ≤ 1000 |
+| `pqt_class_sloc` | lines of code per class-like declaration | ≤ 300 |
 | `pqt_maintainability_index` | maintainability index — a HIGH index is good | ≥ 40 |
-| `pqt_class_cohesion` | LCOM4 connected components per class | ≤ 2 |
+| `pqt_class_cohesion` | LCOM4 connected components per class (fields + method calls) | ≤ 2 |
 | `pqt_response_for_class` | distinct methods a declaration responds to (own + called) | ≤ 50 |
 | `pqt_flag_arguments` | boolean-typed parameters per function (`@override` members exempt) | ≤ 1 |
 | `pqt_debt_markers` | debt-marker comments per file (TODO/FIXME/HACK/XXX, case-sensitive, word-boundary) | ≤ 10 |
-| `pqt_await_in_loop` | awaits inside loops per function | ≤ 0 (any) |
+| `pqt_ignore_budget` | inline `// ignore:` directives per file (`pqt_only: true` by default) | ≤ 0 |
+| `pqt_magic_numbers` | unnamed non-trivial numeric literals per function | ≤ 0 |
+| `pqt_await_in_loop` | awaits inside loops per function (loop headers excluded) | ≤ 0 (any) |
+| `pqt_sync_in_async` | blocking sync `dart:io` calls inside `async` functions | ≤ 0 (any) |
+| `pqt_unawaited_dependency` | unawaited `Future` calls in sync code or before dependent statements | ≤ 0 (any) |
 | `pqt_swallowed_errors` | swallowed exceptions (empty catch) per function | ≤ 0 (any) |
 | `pqt_duplication` | duplicated-token share per file (k-gram fingerprints, cross-file and in-file) | ≤ 5.0% |
 
@@ -89,10 +94,10 @@ does not, the section says so plainly instead of inventing a citation.
 
 SonarSource-style cognitive complexity per function: each control-flow
 break (`if`, loop, `switch`, `catch`, ternary, `when`-guard) costs +1 plus
-its nesting depth; each `else if`, labeled `break`/`continue`, recursion,
-and each maximal run of identical binary logical operators costs a flat +1.
-Closures fold into the enclosing named function; nested named functions are
-measured independently.
+its nesting depth; each `else if`, plain `else`, labeled `break`/`continue`,
+recursion, and each maximal run of identical binary logical operators costs
+a flat +1. Closures fold into the enclosing named function; nested named
+functions are measured independently.
 
 Options: `enabled`, `limit`.
 
@@ -126,11 +131,11 @@ gates:
     limit: 10
 ```
 
-Rationale: Microsoft's code-metrics documentation for S2010 (class
-coupling) quotes the published optimum "CBO = 9" [3]; 10 is the nearest
-published round value. Honest note: pqt counts resolved type references,
-which is not byte-identical to SonarQube's CBO — the anchor is the published
-threshold band, not the counting recipe.
+Rationale: Microsoft's code-metrics documentation quoting Shatnawi 2010
+(citation key S2010) cites the published optimum "CBO = 9" [3]; 10 is the
+nearest published round value. Honest note: pqt counts resolved type
+references, which is not byte-identical to SonarQube's CBO — the anchor is
+the published threshold band, not the counting recipe.
 
 ### `pqt_cyclomatic_complexity` — default 10
 
@@ -163,22 +168,29 @@ override's parameter list is dictated by the base-class signature, so
 gating it would demand an API change the override cannot make alone. Every
 function expression is measured on its own parameters, wherever it appears.
 
-Options: `enabled`, `limit`.
+Options: `enabled`, `limit`, optional `positional_limit`, optional `named_limit`.
+
+When neither `positional_limit` nor `named_limit` is set, total parameters
+(positional + named) are compared against `limit`. Primary constructors
+(Dart 3.13+) are measured alongside ordinary constructors.
 
 ```yaml
 gates:
   argument_count:
     enabled: true
     limit: 5
+    # Optional split overrides:
+    # positional_limit: 5
+    # named_limit: 10
 ```
 
 Rationale: the ICAI 2026 threshold table gives 5 as the general
-argument-count threshold (student projects use a stricter 4) [5]. Rice et
-al. (OOPSLA 2017, defect mining over 200M lines at Google) motivate capping
-arity qualitatively — argument-selection defects cluster in long parameter
-lists [7] — but publish no threshold, so they anchor the direction, not the
-number. Stricter published defaults exist (ESLint's `max-params` default
-3 [8]); 5 is the looser published anchor.
+argument-count threshold (student projects use a stricter 4) [5]. Rice,
+Aftandilian, Jaspan, Johnston, Pradel & Arroyo-Paredes (OOPSLA 2017,
+"Detecting Argument Selection Defects") report a marked rise in defects
+past five arguments [7], directly supporting the default of 5. Stricter
+published defaults exist (ESLint's `max-params` default 3 [8]); 5 is the
+looser published anchor.
 
 ### `pqt_statement_count` — default 40
 
@@ -204,13 +216,13 @@ not a style target.
 
 ### `pqt_halstead_volume` — default 1000
 
-Halstead volume V = N·log₂(n) per function, where N is the token count of
-the declaration's own span and n the number of distinct operands +
-operators. Operands are identifiers, literals and `true`/`false`/`null`;
-operators are the true operator set only (punctuation, `=>`, indexing and
-interpolation markers count toward N alone). Doc comments, annotations, and
-nested named functions are excluded; closure tokens count toward the
-enclosing function.
+Halstead volume V = N·log₂(n) per function, where N is the operand +
+operator token count and n the number of distinct operands + operators
+(classical Halstead: punctuation/delimiters and non-operator keywords are
+excluded from both N and n). Operands are identifiers, literals and
+`true`/`false`/`null`; operators are the true operator set only. Doc
+comments, annotations, and nested named functions are excluded; closure
+tokens count toward the enclosing function.
 
 Options: `enabled`, `limit`.
 
@@ -285,10 +297,11 @@ Delta-only documentation gate (the checks existing lints do not cover):
   unnamed extension, or formal parameter of a private/local function)
   require an associated doc comment.
 
-Super-formal parameters are exempt because analyzer 14.x does not attach
-`documentationComment` nodes to them even when adjacent `///` docs are
-present. An `// ignore:` directive sitting between a doc comment and its
-declaration does not break adjacency.
+Super-formal parameters, inline closure/lambda parameters, inline
+function-type (`typedef`/callback) parameters, and `@override` method
+parameters (such as `build(BuildContext context)`) are exempt. An
+`// ignore:` directive sitting between a doc comment and its declaration
+does not break adjacency.
 
 Options: `enabled`, `check_private`.
 
@@ -326,6 +339,23 @@ published standard endorses it. Stricter defaults exist: oxlint's
 want them, lower the limit; the default only catches files that have
 outgrown a single reviewer's attention.
 
+### `pqt_class_sloc` — default 300
+
+Lines of code per class-like declaration (reuses `codeLineCount` so blank
+and comment-only lines are excluded just like `pqt_sloc`).
+
+Options: `enabled`, `limit`.
+
+```yaml
+gates:
+  class_sloc:
+    enabled: true
+    limit: 300
+```
+
+Honest note: no single universal per-class line limit exists; 300 matches
+oxlint's `max-lines` default [14] as a pragmatic god-class alarm.
+
 ### `pqt_maintainability_index` — default 40 (fires BELOW)
 
 The community-normalized Coleman-style index per function:
@@ -359,13 +389,11 @@ both sides.
 
 LCOM4 (Hitz & Montazeri 1995) per class-like declaration: the graph's
 nodes are the declaration's own instance methods (getters, setters,
-operators included; statics excluded — they cannot touch instance fields),
-two methods are connected when they access the SAME instance field, and
-LCOM4 is the number of connected components. 1 = fully cohesive. The gate
-fires when the component count exceeds the limit (default 2 ⇒ fires at ≥3
-components). Declarations with no eligible instance fields are skipped —
-every method would be isolated, so extensions, stateless mixins and pure
-interfaces carry no cohesion signal.
+operators included; statics excluded), two methods are connected when they
+access the SAME real instance field OR when one directly calls/references
+the other, and LCOM4 is the number of connected components. Synthetic
+fields created for explicit getters/setters are filtered out, so extensions
+and stateless classes carry no cohesion signal and are skipped.
 
 Options: `enabled`, `limit`.
 
@@ -411,13 +439,16 @@ nullable `bool?` counts, typedef'd booleans count, field formals count
 through the field's type; containers (`List<bool>`) and function types do
 not. `@override` members are exempt (signature dictated by the supertype).
 
-Options: `enabled`, `limit`.
+Options: `enabled`, `limit`, optional `positional_limit`, optional `named_limit`.
 
 ```yaml
 gates:
   flag_arguments:
     enabled: true
     limit: 1
+    # Optional split overrides:
+    # positional_limit: 0
+    # named_limit: 3
 ```
 
 Rationale: Fowler's "Flag Argument" is qualitative — boolean parameters
@@ -450,13 +481,47 @@ calibration is empirical: the worst observed real-world file density is
 headroom over the worst observed file while still alarming when markers
 accumulate past every real-world sample.
 
+### `pqt_ignore_budget` — default 0 (zero allowed)
+
+Counts inline `// ignore:` and `// ignore_for_file:` comment directives per
+file (doc comments and string literals are never counted). When `pqt_only`
+is `true` (default), counts only suppressions targeting `pqt_dart/` or
+`pqt_*` codes.
+
+Options: `enabled`, `limit`, `pqt_only` (bool, default `true`).
+
+```yaml
+gates:
+  ignore_budget:
+    enabled: true
+    limit: 0
+    pqt_only: true
+```
+
+### `pqt_magic_numbers` — default 0 (zero allowed)
+
+Flags unnamed non-trivial numeric literals (`IntegerLiteral`/`DoubleLiteral`)
+inside function bodies. Exempts trivial constants (`-1`, `0`, `1`, `2`,
+`-1.0`, `0.0`, `1.0`), `const`/`final` variable initializers, `const`
+constructors/literals, annotations, enum constants, and parameter defaults.
+
+Options: `enabled`, `limit`.
+
+```yaml
+gates:
+  magic_numbers:
+    enabled: true
+    limit: 0
+```
+
 ### `pqt_await_in_loop` — default 0 (zero allowed)
 
 An `await` counts when the ancestor chain from the await up to the measured
 function hits a loop (for, for-in, while, do-while, collection-for) before
-any function boundary. A `for await` loop's implicit await has no node of
-its own, so the loop carries ONE occurrence and counts when nested inside
-another loop.
+any function boundary. Once-per-loop header expressions (a `for-in`
+iterable like `for (final x in await load())` and a C-style `for`
+initializer) are excluded. A `for await` loop's implicit await counts when
+nested inside another loop.
 
 Options: `enabled`, `limit`.
 
@@ -472,6 +537,39 @@ serializes their latencies; starting them all and awaiting together overlaps
 them (the canonical Dart performance guidance [25]). No numeric standard
 exists; the default 0 is the strictest stance — "any await-in-loop merits a
 look" — and `limit: 0` is legal at this gate.
+
+### `pqt_sync_in_async` — default 0 (zero allowed)
+
+Flags blocking synchronous `dart:io` calls (`*Sync` methods and `sleep`,
+matched by resolved `dart:io` library URI) inside `async` or `async*`
+function bodies.
+
+Options: `enabled`, `limit`.
+
+```yaml
+gates:
+  sync_in_async:
+    enabled: true
+    limit: 0
+```
+
+### `pqt_unawaited_dependency` — default 0 (zero allowed)
+
+Flags unawaited `Future`-returning calls that create ordering hazards:
+calling a `Future`-returning function from synchronous code without
+returning/assigning/wrapping in `dart:async`'s `unawaited(...)`, or firing
+an unawaited `Future` inside an `async` function when subsequent statements
+in the same block touch the same receiver, variable, parameter, or field
+before it can return.
+
+Options: `enabled`, `limit`.
+
+```yaml
+gates:
+  unawaited_dependency:
+    enabled: true
+    limit: 0
+```
 
 ### `pqt_swallowed_errors` — default 0 (zero allowed)
 
@@ -643,8 +741,8 @@ of 15" (Ann Campbell: borrowed 10 from cyclomatic complexity, found it
 noisy, landed on 15 empirically):
 <https://community.sonarsource.com/t/s3776-reason-for-the-current-default-value-of-15/127103>
 
-[3] Microsoft Learn — Code metrics: class coupling (S2010; quotes the
-published optimum "CBO = 9"):
+[3] Microsoft Learn — Code metrics: class coupling (quotes Shatnawi 2010,
+citation key S2010, on the published optimum "CBO = 9"):
 <https://learn.microsoft.com/en-us/visualstudio/code-quality/code-metrics-class-coupling>
 
 [4] T. J. McCabe — "A Complexity Measure", IEEE Transactions on Software
@@ -657,10 +755,9 @@ argument count 5, cohesion 1/4):
 [6] JetBrains — guidance on complexity thresholds ("subjective,
 team-dependent"): JetBrains/code-analysis-tool ThresholdGuidance.
 
-[7] E. Rice, J. Czerwonka, P. McKenney, Z. Yang — "Detecting
-Argument-Selection Defects by Mining Millions of Code Edit Sequences"
-(OOPSLA 2017; 200M lines at Google — qualitative motivation for capping
-parameter-list length):
+[7] A. Rice, E. Aftandilian, C. Jaspan, E. Johnston, M. Pradel,
+Y. Arroyo-Paredes — "Detecting Argument Selection Defects" (OOPSLA 2017;
+reports a marked rise in defects past five arguments):
 <https://research.google/pubs/detecting-argument-selection-defects>
 
 [8] ESLint — `max-params` (default 3) and its origin discussion:
@@ -692,9 +789,9 @@ evaluate the maintainability of AT&T software" (IEEE Computer, 1994 —
 the Coleman/Mi bands 85/65 on the 0–171 scale):
 <https://www.ecs.csun.edu/~rlingard/comp589/ColemanPaper.pdf>
 
-[16] P. W. Oman, J. Hagemeister — "Construction of empirical models with
-less-than-ideal properties for predicting and testing maintainability"
-(ICSM 1992): <https://doi.org/10.1109/ICSM.1992.242525>
+[16] P. W. Oman, J. Hagemeister — "Metrics for assessing a software
+system's maintainability" (ICSM 1992):
+<https://doi.org/10.1109/ICSM.1992.242525>
 
 [17] A. van Deursen — "Think twice before using the Maintainability
 Index" (the 0–171 → 0–100 rescaling and its band translation):

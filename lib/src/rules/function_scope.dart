@@ -19,6 +19,7 @@ bool isStandaloneFunctionExpression(FunctionExpression node) {
     if (current is FunctionDeclaration ||
         current is MethodDeclaration ||
         current is ConstructorDeclaration ||
+        current is PrimaryConstructorDeclaration ||
         current is FunctionExpression) {
       return false;
     }
@@ -62,6 +63,12 @@ String functionEntityName(
         node.name?.lexeme ?? _enclosingClassName(node),
         lineInfo,
       );
+    case PrimaryConstructorDeclaration():
+      return _namedOrLineLabel(
+        node,
+        node.constructorName?.name.lexeme ?? _enclosingClassName(node),
+        lineInfo,
+      );
     case FunctionExpression():
       return 'closure at line ${_lineNumber(node, lineInfo)}';
     default:
@@ -99,7 +106,7 @@ String _functionAtLineLabel(
 /// enclosing [ClassDeclaration] exists or its name token is empty.
 String? _enclosingClassName(
   /// The constructor declaration whose enclosing class is searched.
-  ConstructorDeclaration node,
+  AstNode node,
 ) {
   for (
     AstNode? current = node.parent;

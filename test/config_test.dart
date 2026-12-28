@@ -17,11 +17,17 @@ void main() {
       expect(c.limit('response_for_class'), 50);
       expect(c.limit('flag_arguments'), 1);
       expect(c.limit('debt_markers'), 10);
+      expect(c.limit('ignore_budget'), 0);
+      expect(c.ignoreBudgetPqtOnly, isTrue);
+      expect(c.limit('magic_numbers'), 0);
       expect(c.limit('await_in_loop'), 0);
+      expect(c.limit('sync_in_async'), 0);
+      expect(c.limit('unawaited_dependency'), 0);
       expect(c.limit('swallowed_errors'), 0);
       expect(c.limit('call_nesting'), 4);
       expect(c.limit('nesting'), 4);
       expect(c.limit('sloc'), 1000);
+      expect(c.limit('class_sloc'), 300);
       expect(c.duplicationLimitPercent, 5.0);
       expect(c.duplicationMinTokens, 50);
       expect(c.checkPrivateDocs, isTrue);
@@ -62,12 +68,17 @@ void main() {
         'nesting',
         'doc_comment',
         'sloc',
+        'class_sloc',
         'maintainability_index',
         'class_cohesion',
         'response_for_class',
         'flag_arguments',
         'debt_markers',
+        'ignore_budget',
+        'magic_numbers',
         'await_in_loop',
+        'sync_in_async',
+        'unawaited_dependency',
         'swallowed_errors',
         'duplication',
       });

@@ -70,21 +70,27 @@ class ConfigErrorRule extends AnalysisRule {
   }
 }
 
-/// Run-level latch tracking which unit holds this run's report slot
-/// (T8-B3): the first unit carrying the error claims the slot and
-/// reports; every other unit stays quiet, while a re-analysis of the
-/// claiming unit re-reports.
+/// Run-level latch tracking which unit holds each package's report slot
+/// (one report per package root per analysis run, rather than one for the
+/// entire server process): the first unit carrying the error claims its
+/// package's slot and reports; every other unit of that package stays
+/// quiet, while a re-analysis of the claiming unit re-reports.
 class _ReportSlot {
-  /// The unit path that holds this run's report slot, or `null`.
-  String? _reportedUnit;
+  /// Map from package root (or unit path when unpackaged) to the claiming
+  /// unit path for that package.
+  final Map<String, String> _reportedByPackage = {};
 
-  /// Claims this run's report slot for [unitPath].
+  /// Claims the report slot for [packageKey] on behalf of [unitPath].
   bool claim(
-    /// The path of the unit claiming this run's report slot.
+    /// The package root key (or [unitPath] when outside any package).
+    String packageKey,
+
+    /// The path of the unit claiming this package's report slot.
     String unitPath,
   ) {
-    if (_reportedUnit != null && _reportedUnit != unitPath) return false;
-    _reportedUnit = unitPath;
+    final existing = _reportedByPackage[packageKey];
+    if (existing != null && existing != unitPath) return false;
+    _reportedByPackage[packageKey] = unitPath;
     return true;
   }
 }
@@ -136,11 +142,12 @@ class _Visitor extends SimpleAstVisitor<void> {
   ) {
     final message = pqtConfigResultFor(_context, store: _store).errorMessage;
     if (message == null) return;
-    // Once per run (T8-B3): the first unit carrying the error claims
-    // the report slot; every other unit stays quiet, while a re-analysis
-    // of the claiming unit re-reports. The anchor stays the reporting
-    // unit's first code token.
-    if (!_slot.claim(_context.definingUnit.file.path)) return;
+    // Once per package per run: the first unit carrying the error claims
+    // its package's report slot; other units of that package stay quiet,
+    // while a second package with a broken config still reports its own.
+    final unitPath = _context.definingUnit.file.path;
+    final packageKey = _context.package?.root.path ?? unitPath;
+    if (!_slot.claim(packageKey, unitPath)) return;
     // Report at the first code token (shared scaffold walk; its guards
     // skip comments and synthetic tokens); a file without code reports
     // at 0.

@@ -452,4 +452,34 @@ Future<void> f() async {
 }
 ''');
   }
+
+  void test_await_in_for_in_iterable_is_clean() async {
+    _useLimit(0);
+    await assertNoDiagnostics('''
+import 'dart:async';
+
+Future<List<int>> load() async => [1, 2];
+
+Future<void> f() async {
+  for (final i in await load()) {
+    i;
+  }
+}
+''');
+  }
+
+  void test_await_in_for_initializer_is_clean() async {
+    _useLimit(0);
+    await assertNoDiagnostics('''
+import 'dart:async';
+
+Future<int> start() async => 0;
+
+Future<void> f() async {
+  for (var i = await start(); i < 3; i++) {
+    i;
+  }
+}
+''');
+  }
 }

@@ -66,12 +66,17 @@ class PqtConfig {
     'nesting',
     'doc_comment',
     'sloc',
+    'class_sloc',
     'maintainability_index',
     'class_cohesion',
     'response_for_class',
     'flag_arguments',
     'debt_markers',
+    'ignore_budget',
+    'magic_numbers',
     'await_in_loop',
+    'sync_in_async',
+    'unawaited_dependency',
     'swallowed_errors',
     'duplication',
   };
@@ -103,6 +108,9 @@ class PqtConfig {
       checkPrivateDocs: true,
       duplicationLimitPercent: _defaultDuplicationLimitPercent,
       duplicationMinTokens: _defaultDuplicationMinTokens,
+      ignoreBudgetPqtOnly: true,
+      positionalLimits: const <String, int>{},
+      namedLimits: const <String, int>{},
     ));
   }
 
@@ -152,6 +160,23 @@ class PqtConfig {
 
   /// Whether private/local named functions require doc comments.
   bool get checkPrivateDocs => _data.checkPrivateDocs;
+
+  /// Whether `ignore_budget` counts only `pqt_dart` suppressions.
+  bool get ignoreBudgetPqtOnly => _data.ignoreBudgetPqtOnly;
+
+  /// Optional positional-parameter limit override for [gate]
+  /// (`argument_count` or `flag_arguments`).
+  int? positionalLimit(String gate) {
+    _requireKnownGate(gate);
+    return _data.positionalLimits[gate];
+  }
+
+  /// Optional named-parameter limit override for [gate]
+  /// (`argument_count` or `flag_arguments`).
+  int? namedLimit(String gate) {
+    _requireKnownGate(gate);
+    return _data.namedLimits[gate];
+  }
 }
 
 /// Mutable parse accumulator: starts from the defaults, receives validated
@@ -166,6 +191,9 @@ class _Accumulator {
   /// Whether private/local named functions require doc comments.
   bool checkPrivateDocs;
 
+  /// Whether `ignore_budget` counts only `pqt_dart` suppressions.
+  bool ignoreBudgetPqtOnly;
+
   /// Duplicated-token share ceiling (percent).
   num duplicationLimitPercent;
 
@@ -178,6 +206,12 @@ class _Accumulator {
   /// Per-gate integer limits; mutable while parsing.
   final Map<String, int> limits;
 
+  /// Optional positional-parameter limit overrides per gate.
+  final Map<String, int> positionalLimits;
+
+  /// Optional named-parameter limit overrides per gate.
+  final Map<String, int> namedLimits;
+
   /// Seeds every field from [defaults]; maps are copied so the defaults
   /// stay untouched.
   _Accumulator(
@@ -186,10 +220,13 @@ class _Accumulator {
   ) : paths = defaults._data.paths,
       exclude = defaults._data.exclude,
       checkPrivateDocs = defaults._data.checkPrivateDocs,
+      ignoreBudgetPqtOnly = defaults._data.ignoreBudgetPqtOnly,
       duplicationLimitPercent = defaults._data.duplicationLimitPercent,
       duplicationMinTokens = defaults._data.duplicationMinTokens,
       enabled = Map<String, bool>.of(defaults._data.enabled),
-      limits = Map<String, int>.of(defaults._data.limits);
+      limits = Map<String, int>.of(defaults._data.limits),
+      positionalLimits = Map<String, int>.of(defaults._data.positionalLimits),
+      namedLimits = Map<String, int>.of(defaults._data.namedLimits);
 
   /// Freezes the accumulated values into an immutable [PqtConfig].
   PqtConfig build() => PqtConfig._((
@@ -198,8 +235,11 @@ class _Accumulator {
     enabled: enabled,
     limits: limits,
     checkPrivateDocs: checkPrivateDocs,
+    ignoreBudgetPqtOnly: ignoreBudgetPqtOnly,
     duplicationLimitPercent: duplicationLimitPercent,
     duplicationMinTokens: duplicationMinTokens,
+    positionalLimits: positionalLimits,
+    namedLimits: namedLimits,
   ));
 }
 
@@ -219,6 +259,15 @@ class _GateValues {
 
   /// Validated `min_tokens` value (null = key absent).
   int? minTokens;
+
+  /// Validated `positional_limit` value (null = key absent).
+  int? positionalLimit;
+
+  /// Validated `named_limit` value (null = key absent).
+  int? namedLimit;
+
+  /// Validated `pqt_only` value for `ignore_budget` (null = key absent).
+  bool? pqtOnly;
 }
 
 /// Normalized config parts stored as-is by [PqtConfig._]: callers pass
@@ -231,8 +280,11 @@ typedef _ConfigParts = ({
   Map<String, bool> enabled,
   Map<String, int> limits,
   bool checkPrivateDocs,
+  bool ignoreBudgetPqtOnly,
   num duplicationLimitPercent,
   int duplicationMinTokens,
+  Map<String, int> positionalLimits,
+  Map<String, int> namedLimits,
 });
 
 /// Default integer limit per gate, keyed by gate name.
@@ -244,16 +296,19 @@ typedef _ConfigParts = ({
 ///   cyclomatic complexity, found it "noisy", landed on 15 empirically
 ///   (25 for C/C++). sonarsource.com/docs/CognitiveComplexity.pdf;
 ///   community.sonarsource.com/t/s3776-reason-for-the-current-default-value-of-15/127103
-/// - `coupling` 10 — Microsoft Learn code-metrics quoting S2010: "These
-///   threshold values … are CBO = 9"; 10 is the nearest published optimum.
+/// - `coupling` 10 — Microsoft Learn code-metrics quoting Shatnawi 2010
+///   (citation key S2010): "These threshold values … are CBO = 9"; 10 is
+///   the nearest published round value.
 ///   learn.microsoft.com/en-us/visualstudio/code-quality/code-metrics-class-coupling
 /// - `cyclomatic_complexity` 10 — McCabe 1976; NASA/PROMISE and ICAI 2026
 ///   tables both use 10 (strict end of the published 10–20 spread;
 ///   JetBrains guidance: subjective, team-dependent).
 ///   publikacio.uni-eszterhazy.hu/9437/1/ICAI2026-pp81-95.pdf
-/// - `argument_count` 5 — ICAI 2026 table: general threshold 5. Rice et al.
-///   (OOPSLA 2017, 200M lines at Google) motivate capping arity
-///   qualitatively. Stricter anchors exist (ESLint max-params 3).
+/// - `argument_count` 5 — ICAI 2026 table: general threshold 5. Rice,
+///   Aftandilian, Jaspan, Johnston, Pradel & Arroyo-Paredes (OOPSLA 2017,
+///   "Detecting Argument Selection Defects") report a marked rise in
+///   defects past five arguments, directly supporting 5. Stricter anchors
+///   exist (ESLint max-params 3).
 ///   research.google/pubs/detecting-argument-selection-defects
 /// - `statement_count` 40 — NO published per-function standard exists.
 ///   Nearest anchor: ESLint max-statements default 10
@@ -304,12 +359,23 @@ const Map<String, int> _defaultLimits = <String, int>{
   'call_nesting': 4,
   'nesting': 4,
   'sloc': 1000,
+  // No single published per-class line standard; 300 matches oxlint's
+  // max-lines default as a pragmatic god-class alarm.
+  'class_sloc': 300,
   'maintainability_index': 40,
   'class_cohesion': 2,
   'response_for_class': 50,
   'flag_arguments': 1,
   'debt_markers': 10,
+  // Zero-allowed: discourage inline suppressions (pqt_only: true by default).
+  'ignore_budget': 0,
+  // Zero-allowed: flag unnamed non-trivial numeric literals inside functions.
+  'magic_numbers': 0,
   'await_in_loop': 0,
+  // Zero-allowed: blocking sync dart:io inside async blocks the event loop.
+  'sync_in_async': 0,
+  // Zero-allowed: unawaited Future in sync code or before dependent state.
+  'unawaited_dependency': 0,
   'swallowed_errors': 0,
 };
 
@@ -318,6 +384,10 @@ const Map<String, int> _defaultLimits = <String, int>{
 /// requires a positive limit.
 const Set<String> _zeroAllowedGates = <String>{
   'await_in_loop',
+  'sync_in_async',
+  'unawaited_dependency',
+  'ignore_budget',
+  'magic_numbers',
   'flag_arguments',
   'swallowed_errors',
 };
@@ -344,6 +414,19 @@ const List<String> _numericSpecKeys = <String>['enabled', 'limit'];
 const Map<String, List<String>> _gateAllowedKeys = <String, List<String>>{
   'doc_comment': <String>['enabled', 'check_private'],
   'duplication': <String>['enabled', 'limit_percent', 'min_tokens'],
+  'ignore_budget': <String>['enabled', 'limit', 'pqt_only'],
+  'argument_count': <String>[
+    'enabled',
+    'limit',
+    'positional_limit',
+    'named_limit',
+  ],
+  'flag_arguments': <String>[
+    'enabled',
+    'limit',
+    'positional_limit',
+    'named_limit',
+  ],
 };
 
 /// Parses an already-extracted config document: the top-level mapping of
@@ -484,6 +567,15 @@ void _commitGateValues(
   if (values.minTokens != null) {
     acc.duplicationMinTokens = values.minTokens!;
   }
+  if (values.positionalLimit != null) {
+    acc.positionalLimits[gate] = values.positionalLimit!;
+  }
+  if (values.namedLimit != null) {
+    acc.namedLimits[gate] = values.namedLimit!;
+  }
+  if (values.pqtOnly != null) {
+    acc.ignoreBudgetPqtOnly = values.pqtOnly!;
+  }
 }
 
 /// Parses one spec entry's value for [gate] into [values]. The spec key
@@ -531,6 +623,21 @@ void _applySpecKey(
       values.percent = _percent(value, where);
     case 'min_tokens':
       values.minTokens = _minTokensInt(value, where);
+    case 'positional_limit':
+      values.positionalLimit = _zeroAllowedGates.contains(gate)
+          ? _nonNegativeInt(value, 'gates.$gate.positional_limit', where)
+          : _positiveInt(value, 'gates.$gate.positional_limit', where);
+    case 'named_limit':
+      values.namedLimit = _zeroAllowedGates.contains(gate)
+          ? _nonNegativeInt(value, 'gates.$gate.named_limit', where)
+          : _positiveInt(value, 'gates.$gate.named_limit', where);
+    case 'pqt_only':
+      if (value is! bool) {
+        throw PqtConfigException(
+          'gates.$gate.pqt_only in $where must be a bool',
+        );
+      }
+      values.pqtOnly = value;
   }
 }
 

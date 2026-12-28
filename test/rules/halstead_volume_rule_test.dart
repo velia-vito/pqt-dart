@@ -58,7 +58,11 @@ class HalsteadVolumeRuleTest extends AnalysisRuleTest {
   // ---------------------------------------------------------------------
 
   void test_sixteen_tokens_five_distinct_violates_at_limit_37() async {
-    _useLimit(37);
+    // Classical Halstead excludes punctuation/delimiters/non-operator
+    // keywords from both N and n: operands {int, add, a, b} (8 occ,
+    // 4 dist) + operator {'+'} (1 occ, 1 dist) -> N=9, n=5,
+    // V = 9 * log2(5) ~= 20.90.
+    _useLimit(20);
     final source = '''
 int add(int a, int b) {
   return a + b;
@@ -70,7 +74,7 @@ int add(int a, int b) {
   }
 
   void test_same_function_is_clean_at_limit_38() async {
-    _useLimit(38);
+    _useLimit(21);
     await assertNoDiagnostics('''
 int add(int a, int b) {
   return a + b;
@@ -86,7 +90,7 @@ int add(int a, int b) {
   // ---------------------------------------------------------------------
 
   void test_documented_function_measures_same_volume() async {
-    _useLimit(37);
+    _useLimit(20);
     final source = '''
 /// Adds two numbers.
 ///
@@ -96,7 +100,7 @@ int add(int a, int b) {
 }
 ''';
     // Doc-comment tokens are excluded: identical volume to the
-    // undocumented fixture (N=16, n=5, V ~= 37.15 > 37).
+    // undocumented fixture (N=9, n=5, V ~= 20.90 > 20).
     await assertDiagnostics(source, [
       lint(source.indexOf('add(int'), 'add'.length),
     ]);
@@ -131,9 +135,12 @@ void noop() {}
   // ---------------------------------------------------------------------
 
   void test_minimal_body_violates_at_limit_15() async {
-    _useLimit(15);
+    // Classical Halstead: noop -> operands {noop, sink, 1} (N=3, n=3,
+    // V = 3 * log2(3) ~= 4.75); sink -> N=3, n=3, V ~= 4.75.
+    // Give noop one extra call so only noop exceeds limit 6.
+    _useLimit(6);
     final source = '''
-void noop() { sink(1); }
+void noop() { sink(1); sink(2); }
 void sink(int x) {}
 ''';
     await assertDiagnostics(source, [
@@ -206,24 +213,19 @@ void sink(int x) {}
   // ---------------------------------------------------------------------
 
   void test_methods_and_constructors_are_measured() async {
-    _useLimit(14);
-    // Constructor: Epsilon, '(', ')', '{', sink, '(', 1, ')', ';', '}'
-    // -> N = 10, operands {Epsilon, sink, 1} = 3 distinct, no true
-    // operators -> n = 3, V = 10 * log2(3) ~= 15.85.
-    // Method: void, zeta, '(', ')', '{', sink, '(', 2, ')', ';', '}'
-    // -> N = 11, operands {zeta, sink, 2} = 3 -> n = 3,
-    // V = 11 * log2(3) ~= 17.43. Both exceed 14.
-    // Top-level sink: void, sink, '(', int, x, ')', '{', '}' -> N = 8,
-    // operands {sink, int, x} = 3 -> n = 3, V = 8 * log2(3) ~= 12.68
-    // <= 14 (stays clean).
+    // Classical Halstead: Epsilon()/zeta() each have 5 operands (N=5,
+    // n=4, V=10.0 > 7); sink has N=3, n=3, V ~= 4.75 <= 7.
+    _useLimit(7);
     final source = '''
 class Epsilon {
   Epsilon() {
     sink(1);
+    sink(2);
   }
 
   void zeta() {
     sink(2);
+    sink(3);
   }
 }
 
