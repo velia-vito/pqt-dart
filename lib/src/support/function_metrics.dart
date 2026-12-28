@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
+import 'package:analyzer/source/line_info.dart';
 import 'package:analyzer/source/source_range.dart';
 
 /// Shared per-function metric computations for the pqt_dart gates.
@@ -23,11 +24,26 @@ import 'package:analyzer/source/source_range.dart';
 
 /// Halstead volume `V = N * log2(n)` of [declaration]'s token stream.
 ///
-/// N counts every token occurrence (comments and synthetic tokens excluded,
-/// nested named declarations excluded); n counts distinct operand lexemes +
-/// distinct operator lexemes. Operands are identifiers, literals (int,
-/// double, hexadecimal, string) and the `true`/`false`/`null` keywords;
-/// every other token is an operator. V is 0 when n = 0.
+/// N counts every token occurrence (comments and synthetic tokens
+/// excluded, nested named declarations excluded).
+///
+/// n counts distinct operand lexemes + distinct operator lexemes, where:
+///
+/// * OPERANDS are identifiers, literals (int, double, hexadecimal,
+///   string) and the `true`/`false`/`null` keywords.
+/// * OPERATORS are TRUE operators only — the explicit set in
+///   [_operatorLexemes]: arithmetic, relational, equality, logical,
+///   bitwise, shift, assignment and compound-assignment operators, `!`,
+///   `++`/`--`, `?`, `??`/`??=`, `?.`, `is`/`as`, `[]=` (adjudicated as
+///   an assignment operator), cascade `..`/`?..` and spread `...`/`...?`.
+/// * EVERYTHING ELSE counts toward N only — neither operand nor operator:
+///   punctuation/delimiters (`(`, `)`, `[`, `]`, `{`, `}`, `,`, `;`, `:`,
+///   `.`, `@`, `#`, backtick, backslash), `=>`, `[]` indexing,
+///   string-interpolation markers, and non-operator keywords (`final`,
+///   `var`, `return`, `this`, `super`, `if`, ...). This keeps the
+///   unskippable syntax bloat out of n.
+///
+/// V is 0 when n = 0.
 double halsteadVolume(AstNode declaration) {
   // Nested named declarations keep their tokens out of this stream.
   final excluded = _nestedDeclarationRanges(declaration);
@@ -36,23 +52,13 @@ double halsteadVolume(AstNode declaration) {
   final operandLexemes = <String>{};
   final operatorLexemes = <String>{};
 
-  // Start at the first code token: for documented declarations the
-  // beginToken is the doc comment, whose `next` is null.
-  Token? token;
-  if (declaration is AnnotatedNode) {
-    token = declaration.firstTokenAfterCommentAndMetadata;
-  } else {
-    token = declaration.beginToken;
-  }
-  for (; token != null && token.offset < declaration.end; token = token.next) {
-    if (token.isSynthetic || token is CommentToken) continue;
-    if (_isInside(token, excluded)) continue;
-    length += 1;
+  for (final token in _codeTokenStream(declaration, excluded)) {
     if (_isOperand(token)) {
       operandLexemes.add(token.lexeme);
-    } else {
+    } else if (_isOperator(token)) {
       operatorLexemes.add(token.lexeme);
     }
+    length += 1;
   }
 
   // n: distinct operand lexemes + distinct operator lexemes.
@@ -82,11 +88,55 @@ int cyclomaticComplexity(AstNode body) => _CyclomaticCounter().run(body);
 /// `//` inside a string is string content, and a token spanning several
 /// lines contributes every line it covers. Nested named declarations are
 /// excluded like in [halsteadVolume].
+/// Adds every line spanned by [token] into [lines].
+///
+/// Skips synthetic tokens (negative offset) and zero-length tokens (no
+/// `end - 1` position). Returns whether [token] was recorded.
+bool recordCodeTokenLines(
+  /// The token whose covered lines are added.
+  Token token,
+
+  /// Line map for the unit containing [token].
+  LineInfo lineInfo,
+
+  /// Set accumulating 1-based line numbers.
+  Set<int> lines,
+) {
+  if (token.offset < 0 || token.length == 0) return false;
+  final startLine = lineInfo.getLocation(token.offset).lineNumber;
+  final endLine = lineInfo.getLocation(token.end - 1).lineNumber;
+  for (var line = startLine; line <= endLine; line++) {
+    lines.add(line);
+  }
+  return true;
+}
+
 int codeLineCount(AstNode declaration, CompilationUnit unit) {
   final lineInfo = unit.lineInfo;
   final excluded = _nestedDeclarationRanges(declaration);
   final lines = <int>{};
 
+  for (final token in _codeTokenStream(declaration, excluded)) {
+    recordCodeTokenLines(token, lineInfo, lines);
+  }
+  return lines.length;
+}
+
+/// Yields every CODE token of [declaration] in source order: from the
+/// declaration's first code token up to (not including) its `end`,
+/// skipping synthetic tokens, comment tokens and tokens inside [excluded].
+///
+/// The single walk shared by [halsteadVolume] and [codeLineCount] so the
+/// two metrics can never drift apart in which tokens they see.
+Iterable<Token> _codeTokenStream(
+  /// The declaration whose token stream is enumerated.
+  AstNode declaration,
+
+  /// Source ranges whose tokens are skipped (nested named declarations).
+  List<SourceRange> excluded,
+) sync* {
+  // Start at the first code token: for documented declarations the
+  // beginToken is the doc comment, whose `next` is null.
   Token? token;
   if (declaration is AnnotatedNode) {
     token = declaration.firstTokenAfterCommentAndMetadata;
@@ -95,23 +145,25 @@ int codeLineCount(AstNode declaration, CompilationUnit unit) {
   }
   for (; token != null && token.offset < declaration.end; token = token.next) {
     if (token.isSynthetic || token is CommentToken) continue;
-    // Synthetic tokens have no source position; getLocation would throw.
-    if (token.offset < 0) continue;
-    if (_isInside(token, excluded)) continue;
-    final startLine = lineInfo.getLocation(token.offset).lineNumber;
-    final endLine = lineInfo.getLocation(token.end - 1).lineNumber;
-    for (var line = startLine; line <= endLine; line++) {
-      lines.add(line);
-    }
+    if (isInsideAnyRange(token, excluded)) continue;
+    yield token;
   }
-  return lines.length;
 }
 
 /// Records the source ranges of every nested named declaration inside
 /// [node] (without descending into them — their whole subtree is out).
-List<SourceRange> _nestedDeclarationRanges(AstNode node) {
+List<SourceRange> _nestedDeclarationRanges(
+  /// The AST node whose nested named declarations are collected.
+  AstNode node,
+) {
   final out = <SourceRange>[];
-  void collect(AstNode current) {
+
+  /// Recursively collects nested named declarations into [out],
+  /// descending only into non-declaration children.
+  void collect(
+    /// The node whose subtree is currently being walked.
+    AstNode current,
+  ) {
     for (final child in current.childEntities.whereType<AstNode>()) {
       if (child is FunctionDeclaration ||
           child is MethodDeclaration ||
@@ -128,8 +180,20 @@ List<SourceRange> _nestedDeclarationRanges(AstNode node) {
   return out;
 }
 
-bool _isInside(Token token, List<SourceRange> excluded) {
-  for (final range in excluded) {
+/// Returns whether [token] falls inside one of [ranges].
+///
+/// Shared range-membership test: used by this file's token walks and by
+/// fingerprint.dart's directive filtering. The dependency direction is
+/// deliberately fingerprint -> function_metrics (this file imports nothing
+/// from fingerprint), which keeps the support layer acyclic.
+bool isInsideAnyRange(
+  /// The token whose position is tested.
+  Token token,
+
+  /// The source ranges to test against.
+  List<SourceRange> ranges,
+) {
+  for (final range in ranges) {
     if (token.offset >= range.offset && token.offset < range.end) {
       return true;
     }
@@ -138,87 +202,255 @@ bool _isInside(Token token, List<SourceRange> excluded) {
 }
 
 /// Operands: identifiers, literals, and the true/false/null keywords.
-/// Everything else is an operator.
-bool _isOperand(Token token) {
-  final type = token.type;
-  return type == TokenType.IDENTIFIER ||
-      type == TokenType.INT ||
-      type == TokenType.INT_WITH_SEPARATORS ||
-      type == TokenType.DOUBLE ||
-      type == TokenType.DOUBLE_WITH_SEPARATORS ||
-      type == TokenType.HEXADECIMAL ||
-      type == TokenType.HEXADECIMAL_WITH_SEPARATORS ||
-      type == TokenType.STRING ||
-      type == Keyword.TRUE ||
-      type == Keyword.FALSE ||
-      type == Keyword.NULL;
-}
+/// Everything else is an operator, N-only punctuation, or a non-operator
+/// keyword (see [_isOperator] and [halsteadVolume]). Mirrors
+/// [_operatorLexemes]: one explicit set, membership lookup, no operator
+/// chain.
+const Set<TokenType> _operandTypes = <TokenType>{
+  // Identifiers and literals.
+  TokenType.IDENTIFIER,
+  TokenType.INT,
+  TokenType.INT_WITH_SEPARATORS,
+  TokenType.DOUBLE,
+  TokenType.DOUBLE_WITH_SEPARATORS,
+  TokenType.HEXADECIMAL,
+  TokenType.HEXADECIMAL_WITH_SEPARATORS,
+  TokenType.STRING,
+  // The true/false/null keywords (Keyword extends TokenType).
+  Keyword.TRUE,
+  Keyword.FALSE,
+  Keyword.NULL,
+};
+
+/// Whether [token] counts as an OPERAND for halstead volume: membership
+/// in the explicit [_operandTypes] set, nothing else.
+bool _isOperand(
+  /// The token classified as operand or operator.
+  Token token,
+) => _operandTypes.contains(token.type);
+
+/// Token lexemes counted as OPERATORS for halstead volume: true
+/// operators only (the exact definition lives in [halsteadVolume]).
+/// Punctuation/delimiters (`(`, `)`, `[`, `]`, `{`, `}`, `,`, `;`, `:`,
+/// `.`, `@`, `#`), `=>`, `[]` indexing, string-interpolation markers and
+/// non-operator keywords are deliberately absent — they count toward N
+/// only. `[]=` (INDEX_EQ) IS included: it is an assignment operator.
+///
+/// Keyed by [TokenType.lexeme] (each operator token has a unique lexeme).
+const Set<String> _operatorLexemes = <String>{
+  // Arithmetic and their compound assignments.
+  '+',
+  '+=',
+  '-',
+  '-=',
+  '*',
+  '*=',
+  '/',
+  '/=',
+  '%',
+  '%=',
+  '~/',
+  '~/=',
+  // Relational and equality.
+  '>',
+  '>=',
+  '<',
+  '<=',
+  '==',
+  '===',
+  '!=',
+  '!==',
+  // Logical, bitwise and shift (`~` is bitwise complement).
+  '&',
+  '&=',
+  '&&',
+  '&&=',
+  '|',
+  '|=',
+  '||',
+  '||=',
+  '^',
+  '^=',
+  '~',
+  '<<',
+  '<<=',
+  '>>',
+  '>>=',
+  '>>>',
+  '>>>=',
+  // Assignment.
+  '=',
+  '[]=',
+  // Prefix/postfix and conditional/null-aware operators.
+  '!',
+  '++',
+  '--',
+  '?',
+  '?.',
+  '??',
+  '??=',
+  // Type-test keywords.
+  'is',
+  'as',
+  // Cascade and spread.
+  '..',
+  '?..',
+  '...',
+  '...?',
+};
+
+/// Whether [token] counts as an OPERATOR for halstead volume: membership
+/// in the explicit [_operatorLexemes] set, nothing else.
+bool _isOperator(
+  /// The token tested for operator membership.
+  Token token,
+) => _operatorLexemes.contains(token.type.lexeme);
 
 /// Counts McCabe cyclomatic complexity over one body's subtree.
+///
+/// The counter only holds the running score; the walk lives in the
+/// top-level [_scoreDecisions] family (top-level functions are never
+/// coupling-measured, so the decision families stay out of the counter's
+/// coupling).
 class _CyclomaticCounter {
+  /// Running complexity score; starts at the mandatory +1.
   int _score = 1;
 
-  int run(AstNode body) {
-    _visit(body);
+  /// Runs the walk over [body] and returns the final score.
+  int run(
+    /// The AST body whose complexity is measured.
+    AstNode body,
+  ) {
+    _scoreDecisions(body, this);
     return _score;
   }
 
-  void _visit(AstNode node) {
-    // Nested named functions are measured independently; their bodies never
-    // contribute to the enclosing function's score.
-    if (node is FunctionDeclaration ||
-        node is MethodDeclaration ||
-        node is ConstructorDeclaration) {
-      return;
-    }
+  /// Adds [delta] to the running score for one decision site found.
+  void add(
+    /// The number of decisions contributed by one increment site.
+    int delta,
+  ) {
+    _score += delta;
+  }
+}
 
-    switch (node) {
-      case IfStatement() ||
-          IfElement() ||
-          ForStatement() ||
-          ForElement() ||
-          WhileStatement() ||
-          DoStatement() ||
-          CatchClause() ||
-          ConditionalExpression():
-        _score += 1;
-      case SwitchStatement():
-        // One per `case` label (fall-through labels are separate members);
-        // `default` adds nothing. Keyword tokens' `type` is the `Keyword`
-        // constant itself (Keyword extends TokenType).
-        for (final member in node.members) {
-          if (member.keyword.type == Keyword.CASE) _score += 1;
-        }
-      case SwitchExpression():
-        // One per arm; a bare wildcard without a guard is the default arm.
-        for (final switchCase in node.cases) {
-          final guarded = switchCase.guardedPattern;
-          final isDefault =
-              guarded.pattern is WildcardPattern && guarded.whenClause == null;
-          if (!isDefault) _score += 1;
-        }
-      case BinaryExpression():
-        // Every && / || occurrence counts (not run-based), and so does ??;
-        // ??= is an assignment expression and does not. In the V1 view the
-        // canonical LogicalAnd/LogicalOr/IfNull nodes arrive as
-        // BinaryExpression projections, so all three operators surface
-        // here as token types.
-        final type = node.operator.type;
-        if (type == TokenType.AMPERSAND_AMPERSAND ||
-            type == TokenType.BAR_BAR ||
-            type == TokenType.QUESTION_QUESTION) {
-          _score += 1;
-        }
-      case BreakStatement():
-        // PLAN.md:133-134 DECISION: count labeled break/continue +1
-        // (align with cognitive), document.
-        if (node.label != null) _score += 1;
-      case ContinueStatement():
-        if (node.label != null) _score += 1;
-    }
+/// Adds one decision per increment site in [node]'s subtree and recurses
+/// into the node's children. Four decision families are scored per node:
+/// flow decisions, switch arms, logical operators and labeled jumps.
+void _scoreDecisions(
+  /// The AST node whose descendants are walked.
+  AstNode node,
 
-    for (final child in node.childEntities.whereType<AstNode>()) {
-      _visit(child);
-    }
+  /// The counter accumulating the running score.
+  _CyclomaticCounter counter,
+) {
+  // Nested named functions are measured independently; their bodies never
+  // contribute to the enclosing function's score.
+  if (node is FunctionDeclaration ||
+      node is MethodDeclaration ||
+      node is ConstructorDeclaration) {
+    return;
+  }
+
+  _scoreFlowDecision(node, counter);
+  _scoreSwitchDecision(node, counter);
+  _scoreLogicalOperator(node, counter);
+  _scoreLabeledJump(node, counter);
+
+  for (final child in node.childEntities.whereType<AstNode>()) {
+    _scoreDecisions(child, counter);
+  }
+}
+
+/// Scores the flow-decision family of [node]: +1 per `if` (every
+/// `else if` is its own `if`), per loop kind (statement `for`/`while`/`do`
+/// AND collection `for` — a collection-for is a loop, per
+/// `pqt_await_in_loop`), per collection `if` element, per `catch` clause
+/// and per ternary.
+void _scoreFlowDecision(
+  /// The AST node tested against the flow-decision family.
+  AstNode node,
+
+  /// The counter accumulating the running score.
+  _CyclomaticCounter counter,
+) {
+  switch (node) {
+    case IfStatement() ||
+        IfElement() ||
+        ForStatement() ||
+        ForElement() ||
+        WhileStatement() ||
+        DoStatement() ||
+        CatchClause() ||
+        ConditionalExpression():
+      counter.add(1);
+  }
+}
+
+/// Scores the switch family of [node]: one per `case` label and one per
+/// switch-expression arm; `default` and the bare default arm add nothing.
+void _scoreSwitchDecision(
+  /// The AST node tested against the switch family.
+  AstNode node,
+
+  /// The counter accumulating the running score.
+  _CyclomaticCounter counter,
+) {
+  switch (node) {
+    case SwitchStatement():
+      // One per `case` label (fall-through labels are separate members);
+      // `default` adds nothing. Keyword tokens' `type` is the `Keyword`
+      // constant itself (Keyword extends TokenType).
+      for (final member in node.members) {
+        if (member.keyword.type == Keyword.CASE) counter.add(1);
+      }
+    case SwitchExpression():
+      // One per arm; a bare wildcard without a guard is the default arm.
+      for (final switchCase in node.cases) {
+        final guarded = switchCase.guardedPattern;
+        final isDefault =
+            guarded.pattern is WildcardPattern && guarded.whenClause == null;
+        if (!isDefault) counter.add(1);
+      }
+  }
+}
+
+/// Scores the logical-operator family of [node]: every `&&` / `||`
+/// occurrence (not run-based) and `??`. `??=` is an assignment expression
+/// and does not. In the V1 view the canonical LogicalAnd/LogicalOr/IfNull
+/// nodes arrive as BinaryExpression projections, so all three operators
+/// surface as token types.
+void _scoreLogicalOperator(
+  /// The AST node tested against the logical-operator family.
+  AstNode node,
+
+  /// The counter accumulating the running score.
+  _CyclomaticCounter counter,
+) {
+  if (node is! BinaryExpression) return;
+  final type = node.operator.type;
+  if (type == TokenType.AMPERSAND_AMPERSAND ||
+      type == TokenType.BAR_BAR ||
+      type == TokenType.QUESTION_QUESTION) {
+    counter.add(1);
+  }
+}
+
+/// Scores the labeled-jump family of [node].
+///
+/// PLAN.md:133-134 DECISION: count labeled break/continue +1
+/// (align with cognitive), document.
+void _scoreLabeledJump(
+  /// The AST node tested against the labeled-jump family.
+  AstNode node,
+
+  /// The counter accumulating the running score.
+  _CyclomaticCounter counter,
+) {
+  switch (node) {
+    case BreakStatement():
+      if (node.label != null) counter.add(1);
+    case ContinueStatement():
+      if (node.label != null) counter.add(1);
   }
 }

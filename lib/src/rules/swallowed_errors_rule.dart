@@ -1,16 +1,9 @@
-import 'package:analyzer/analysis_rule/analysis_rule.dart';
-import 'package:analyzer/analysis_rule/rule_context.dart';
-import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
-import 'package:analyzer/source/source_range.dart';
 
 import '../config.dart';
-import '../pqt_config_access.dart';
-import 'function_scope.dart';
+import 'function_gate.dart';
 
 /// Reports functions with more exception-swallowing catch clauses than
 /// the configured limit (`swallowed_errors.limit`, default 0 — fire on
@@ -31,6 +24,13 @@ import 'function_scope.dart';
 /// whose type resolves through the on-type). Deferred uses count: an
 /// identifier inside a nested closure inside the body is a use.
 ///
+/// Throw surfacing is closure-aware (T8-B1): a `throw`/`rethrow` inside a
+/// closure counts ONLY when that closure is lexically invoked in the try
+/// scope — as the callee of an invocation (`(() {...})()`, parenthesized
+/// or bare) or as a named or positional argument of one (`f(cb: c)`,
+/// `f(c)`, `Timer(duration, c)`). An uncalled closure's throw never
+/// surfaces into the enclosing catch scope.
+///
 /// Documented edges:
 ///
 /// * An `on`-only clause (no capture parameter) is only flagged for an
@@ -41,6 +41,16 @@ import 'function_scope.dart';
 ///   guarantee meaningful counts.
 /// * Only the exception parameter matters: an unused stack-trace
 ///   parameter alongside a used exception is clean.
+/// * Invocation detection is lexical (the parent chain): a closure
+///   called through a variable (`final c = () {...}; c();`) is NOT
+///   detected — its literal's lexical position is the declaration — so
+///   its throw stays inside it. False negatives beat false positives.
+/// * The `catch (_)` wildcard is not special-cased (audit item,
+///   DECLINED): exempting `_` would rest on a weak analogy to the
+///   standard `empty_catches` lint — `_` there marks an intentionally
+///   EMPTY body, while this rule counts silent DISCARD regardless of the
+///   parameter's shape, and an unused `_` is precisely the clearest
+///   declaration of intent to swallow. The divergence is deliberate.
 ///
 /// Counting is per measured function (function family): catches inside
 /// nested closures fold into the enclosing declaration (catches are
@@ -49,143 +59,148 @@ import 'function_scope.dart';
 /// functions, never to the enclosing one (local functions measure on
 /// their own — no double counting).
 ///
+/// Reporting is per swallowed clause (T8-B1 anchor fix): when a scope's
+/// swallowed count exceeds the limit, EVERY swallowed catch clause carries
+/// a diagnostic anchored at the clause itself, each reporting the scope's
+/// total swallowed count and the limit.
+///
 /// Delta over the standard `empty_catches` lint: comment-only bodies,
 /// unused exception parameters without throw/rethrow, and per-function
 /// counting.
-class SwallowedErrorsRule extends AnalysisRule {
+class SwallowedErrorsRule extends PqtFunctionRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_swallowed_errors',
-    'Function has {0} catch clauses that swallow the exception, exceeding '
-        'the limit of {1}.',
+    '{0} has {1} catch clauses that swallow the exception, exceeding '
+        'the limit of {2}.',
     correctionMessage:
         'Use, log or rethrow the caught exception instead of swallowing it.',
     severity: DiagnosticSeverity.WARNING,
   );
 
-  final PqtConfig? _config;
+  /// Creates the rule with an optional injected configuration.
+  SwallowedErrorsRule([
+    /// The configuration to use; when omitted, the project's `pqt_dart.yaml`
+    /// is consulted at analysis time.
+    PqtConfig? config,
+  ]) : super(
+         'swallowed_errors',
+         code,
+         description: 'Catch clauses that swallow the exception per function.',
+         config: config,
+         check: _checkSwallowedErrors,
+       );
+}
 
-  /// Creates the rule.
-  ///
-  /// When the optional config argument is omitted, the project's
-  /// `pqt_dart.yaml` is consulted at analysis time. The argument is
-  /// positional so the private field can use an initializing formal.
-  SwallowedErrorsRule([this._config])
-    : super(
-        name: 'pqt_swallowed_errors',
-        description: 'Catch clauses that swallow the exception per function.',
-      );
+/// Reports functions whose swallowed-errors count exceeds the limit.
+void _checkSwallowedErrors(
+  /// The active gate state.
+  FunctionGate gate,
 
-  @override
-  DiagnosticCode get diagnosticCode => code;
+  /// The measured function shape.
+  FunctionShape shape,
+) {
+  final found = <CatchClause>[];
+  for (final child in shape.owner.childEntities.whereType<AstNode>()) {
+    _collectCatchClauses(child, found);
+  }
+  final swallowed = <AstNode>[
+    for (final clause in found)
+      if (_isSwallowed(clause)) clause,
+  ];
+  reportFunctionOccurrences(gate, shape, swallowed);
+}
 
-  @override
-  void registerNodeProcessors(
-    RuleVisitorRegistry registry,
-    RuleContext context,
-  ) {
-    final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('swallowed_errors') ||
-        !fileInScope(context, config)) {
-      return;
-    }
-    final limit = config.limit('swallowed_errors')!;
-    final visitor = _Visitor(this, limit);
-    registry.addFunctionDeclaration(this, visitor);
-    registry.addMethodDeclaration(this, visitor);
-    registry.addConstructorDeclaration(this, visitor);
-    registry.addFunctionExpression(this, visitor);
+/// Walks [node]'s subtree collecting catch clauses into [out], skipping
+/// nested local functions.
+void _collectCatchClauses(
+  /// The node whose descendants are walked.
+  AstNode node,
+
+  /// Accumulator of catch clauses found.
+  List<CatchClause> out,
+) {
+  if (node is CatchClause) out.add(node);
+  if (node is FunctionDeclaration) return;
+  for (final child in node.childEntities.whereType<AstNode>()) {
+    _collectCatchClauses(child, out);
   }
 }
 
-class _Visitor extends SimpleAstVisitor<void> {
-  final SwallowedErrorsRule rule;
-  final int limit;
+/// Returns whether [clause] swallows its exception.
+bool _isSwallowed(
+  /// The catch clause to inspect.
+  CatchClause clause,
+) {
+  if (clause.body.statements.isEmpty) return true;
+  final parameter = clause.exceptionParameter;
+  if (parameter == null) return false;
+  if (_containsThrowOrRethrow(clause.body, null)) return false;
+  final element = parameter.declaredFragment?.element;
+  if (element == null) return false;
+  return !_containsUse(clause.body, element);
+}
 
-  _Visitor(this.rule, this.limit);
+/// Returns whether [node]'s subtree contains a throw or rethrow that
+/// surfaces into the subtree's own scope.
+bool _containsThrowOrRethrow(
+  /// The AST subtree to search.
+  AstNode node,
 
-  @override
-  void visitFunctionDeclaration(FunctionDeclaration node) =>
-      _measure(node, nameToken: node.name);
-
-  @override
-  void visitMethodDeclaration(MethodDeclaration node) =>
-      _measure(node, nameToken: node.name);
-
-  @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) =>
-      _measure(node, sourceRange: node.errorRange);
-
-  @override
-  void visitFunctionExpression(FunctionExpression node) {
-    // A closure inside a named declaration folds into that declaration;
-    // only the outermost standalone closure gets its own measurement.
-    if (!isStandaloneFunctionExpression(node)) return;
-    _measure(node);
-  }
-
-  void _measure(AstNode scope, {Token? nameToken, SourceRange? sourceRange}) {
-    var count = 0;
-    for (final child in scope.childEntities.whereType<AstNode>()) {
-      _collect(child, (clause) {
-        if (_isSwallowed(clause)) count++;
-      });
-    }
-    if (count <= limit) return;
-    if (sourceRange != null) {
-      rule.reportAtSourceRange(sourceRange, arguments: [count, limit]);
-    } else if (nameToken != null && !nameToken.isSynthetic) {
-      rule.reportAtToken(nameToken, arguments: [count, limit]);
-    } else {
-      rule.reportAtNode(scope, arguments: [count, limit]);
-    }
-  }
-
-  void _collect(AstNode node, void Function(CatchClause) onCatch) {
-    if (node is CatchClause) {
-      onCatch(node);
-    }
-    // A nested local function measures on its own: its catches belong to
-    // it, never to this measurement (no double counting). Closures are
-    // NOT skipped: their catches fold into this measurement.
-    if (node is FunctionDeclaration) return;
-    for (final child in node.childEntities.whereType<AstNode>()) {
-      _collect(child, onCatch);
-    }
-  }
-
-  static bool _isSwallowed(CatchClause clause) {
-    // Empty or comment-only body: comments are not statements, so an
-    // empty statement list covers both forms.
-    if (clause.body.statements.isEmpty) return true;
-    final parameter = clause.exceptionParameter;
-    // An `on`-only clause (no capture) is only flagged for an empty body
-    // (documented edge); bare `catch { }` is invalid Dart.
-    if (parameter == null) return false;
-    // The exception is surfaced when the body throws or rethrows
-    // anywhere in its subtree (deferred surfacing counts).
-    if (_containsThrowOrRethrow(clause.body)) return false;
-    // The exception is used when any identifier in the body resolves to
-    // the parameter element. A null fragment element cannot prove
-    // non-use — do not flag (false negatives beat false positives).
-    final element = parameter.declaredFragment?.element;
-    if (element == null) return false;
-    return !_containsUse(clause.body, element);
-  }
-
-  static bool _containsThrowOrRethrow(AstNode node) {
-    if (node is ThrowExpression || node is RethrowExpression) return true;
-    for (final child in node.childEntities.whereType<AstNode>()) {
-      if (_containsThrowOrRethrow(child)) return true;
-    }
+  /// The node that lexically contains [node], or null at the root.
+  AstNode? parent,
+) {
+  if (node is ThrowExpression || node is RethrowExpression) return true;
+  if (node is FunctionExpression && !_isInvokedClosure(node, parent)) {
     return false;
   }
-
-  static bool _containsUse(AstNode node, Element element) {
-    if (node is Identifier && node.element == element) return true;
-    for (final child in node.childEntities.whereType<AstNode>()) {
-      if (_containsUse(child, element)) return true;
-    }
-    return false;
+  for (final child in node.childEntities.whereType<AstNode>()) {
+    if (_containsThrowOrRethrow(child, node)) return true;
   }
+  return false;
+}
+
+/// Returns whether [closure] is lexically invoked by its [parent].
+bool _isInvokedClosure(
+  /// The closure to inspect.
+  FunctionExpression closure,
+
+  /// The lexical parent of [closure], or null when it has none.
+  AstNode? parent,
+) {
+  AstNode expression = closure;
+  while (expression.parent is ParenthesizedExpression) {
+    expression = expression.parent!;
+  }
+  final calleeParent = expression.parent;
+  if (calleeParent is InvocationExpression &&
+      calleeParent.function == expression) {
+    return true;
+  }
+  if (parent is Argument && parent.argumentExpression == closure) {
+    return true;
+  }
+  if (parent is ArgumentList) {
+    final grandparent = parent.parent;
+    if (grandparent is InvocationExpression ||
+        grandparent is InstanceCreationExpression) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Returns whether [node]'s subtree references [element].
+bool _containsUse(
+  /// The AST subtree to search.
+  AstNode node,
+
+  /// The element whose usage is searched for.
+  Element element,
+) {
+  if (node is Identifier && node.element == element) return true;
+  for (final child in node.childEntities.whereType<AstNode>()) {
+    if (_containsUse(child, element)) return true;
+  }
+  return false;
 }

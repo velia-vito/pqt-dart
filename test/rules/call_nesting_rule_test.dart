@@ -133,6 +133,55 @@ void epsilon() {
   }
 
   // ---------------------------------------------------------------------
+  // Dot shorthands (stable since Dart 3.10) are call-like too: `.name`
+  // resolves against the expected type (B2a probe: the harness language
+  // version parses shorthands without an experiment flag).
+  // ---------------------------------------------------------------------
+
+  void test_dot_shorthand_constructor_arguments_nest() async {
+    _useLimit(1);
+    // Beta host() => .named(inner()): the shorthand constructor
+    // invocation roots at depth 1 and its argument adds 1 -> depth 2 > 1.
+    final source = '''
+class Beta {
+  Beta.named(this.value);
+  final Object? value;
+}
+
+void mu() {
+  int inner() => 1;
+  Beta host() => .named(inner());
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('host'), 'host'.length),
+    ]);
+  }
+
+  void test_dot_shorthand_static_method_arguments_nest() async {
+    _useLimit(1);
+    // Beta host() => .make(inner()): the shorthand static-method
+    // invocation roots at depth 1 and its argument adds 1 -> depth 2 > 1.
+    // (The shorthand's expected type is the enclosing function's return
+    // type, so `named` must be a static member OF Beta, not of int.)
+    final source = '''
+class Beta {
+  Beta(this.value);
+  final int value;
+  static Beta make(int x) => Beta(x);
+}
+
+void nu() {
+  int inner() => 1;
+  Beta host() => .make(inner());
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('host'), 'host'.length),
+    ]);
+  }
+
+  // ---------------------------------------------------------------------
   // Scoping: nested named functions are measured on their own.
   // ---------------------------------------------------------------------
 

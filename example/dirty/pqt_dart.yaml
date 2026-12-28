@@ -1,5 +1,9 @@
-# Per-project gate tuning for the dirty fixture: small limits that make the
-# fired gates trip with minimal, predictable fixture code.
+# Per-project gate tuning for the dirty fixture (standalone pqt_dart.yaml;
+# takes precedence over an inline `pqt_dart:` section in analysis_options.yaml).
+# Small limits make the curated gates trip with minimal, predictable code.
+paths:
+  - lib
+
 gates:
   debt_markers:
     limit: 2
@@ -7,3 +11,4 @@ gates:
     min_tokens: 10
   response_for_class:
     limit: 3
+

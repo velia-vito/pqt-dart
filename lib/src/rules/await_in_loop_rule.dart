@@ -1,15 +1,8 @@
-import 'package:analyzer/analysis_rule/analysis_rule.dart';
-import 'package:analyzer/analysis_rule/rule_context.dart';
-import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/error/error.dart';
-import 'package:analyzer/source/source_range.dart';
 
 import '../config.dart';
-import '../pqt_config_access.dart';
-import 'function_scope.dart';
+import 'function_gate.dart';
 
 /// Reports functions with more `await` expressions inside loops than the
 /// configured limit (`await_in_loop.limit`, default 0 — fire on any
@@ -22,6 +15,12 @@ import 'function_scope.dart';
 ///   are for/for-in/while/do-while statements and collection-for
 ///   (`ForElement`). The check is lexical: an `await` in a for-initializer
 ///   or loop condition counts like one in the body.
+/// * A `for await` loop's implicit await is the loop's `awaitKeyword`
+///   TOKEN — no [AwaitExpression] node exists for it. The loop node
+///   itself is collected as ONE occurrence and counts when it sits
+///   inside another loop: its implicit await runs per iteration of the
+///   outer loop (T8-B1 await-for fix; spec T8-B1: `await for` inside a
+///   loop counts).
 /// * A nested closure or local function is a BOUNDARY: its awaits run
 ///   when it runs, not per iteration of the enclosing loop, so they are
 ///   never attributed to the enclosing function.
@@ -38,152 +37,124 @@ import 'function_scope.dart';
 /// every other function-like node is. MethodDeclaration and
 /// ConstructorDeclaration carry their body directly (no wrapper).
 ///
+/// Reporting is per occurrence (T8-B1 anchor fix): when a scope's
+/// in-loop count exceeds the limit, EVERY in-loop occurrence carries a
+/// diagnostic anchored at the occurrence itself — the [AwaitExpression],
+/// or the loop node for a `for await` header — each reporting the
+/// scope's total count and the limit.
+///
 /// There is no standard await-in-loop lint; the correction suggests
 /// `Future.wait` for the sequential-await smell.
-class AwaitInLoopRule extends AnalysisRule {
+class AwaitInLoopRule extends PqtFunctionRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_await_in_loop',
-    'Function has {0} awaits inside loops, exceeding the limit of {1}.',
+    '{0} has {1} awaits inside loops, exceeding the limit of {2}.',
     correctionMessage:
         'Awaits inside a loop run one after another; consider Future.wait '
         'to run them concurrently.',
     severity: DiagnosticSeverity.WARNING,
   );
 
-  final PqtConfig? _config;
+  /// Creates the rule with an optional injected configuration.
+  AwaitInLoopRule([
+    /// The configuration to use; when omitted, the project's `pqt_dart.yaml`
+    /// is consulted at analysis time.
+    PqtConfig? config,
+  ]) : super(
+         'await_in_loop',
+         code,
+         description: 'Awaits inside loops per function.',
+         config: config,
+         check: _checkAwaitInLoop,
+       );
+}
 
-  /// Creates the rule.
-  ///
-  /// When the optional config argument is omitted, the project's
-  /// `pqt_dart.yaml` is consulted at analysis time. The argument is
-  /// positional so the private field can use an initializing formal.
-  AwaitInLoopRule([this._config])
-    : super(
-        name: 'pqt_await_in_loop',
-        description: 'Awaits inside loops per function.',
-      );
+/// Reports functions whose in-loop awaits exceed the limit.
+void _checkAwaitInLoop(
+  /// The active gate state.
+  FunctionGate gate,
 
-  @override
-  DiagnosticCode get diagnosticCode => code;
+  /// The measured function shape.
+  FunctionShape shape,
+) {
+  final scope = shape.owner;
+  final ownFunction = scope is FunctionDeclaration
+      ? scope.functionExpression
+      : null;
+  final found = <AstNode>[];
+  for (final child in scope.childEntities.whereType<AstNode>()) {
+    _collectAwaitNodes(child, found);
+  }
+  final occurrences = <AstNode>[
+    for (final node in found)
+      if (_isInsideLoop(node, scope, ownFunction)) node,
+  ];
+  reportFunctionOccurrences(gate, shape, occurrences);
+}
 
-  @override
-  void registerNodeProcessors(
-    RuleVisitorRegistry registry,
-    RuleContext context,
-  ) {
-    final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('await_in_loop') || !fileInScope(context, config)) {
-      return;
-    }
-    final limit = config.limit('await_in_loop')!;
-    final visitor = _Visitor(this, limit);
-    registry.addFunctionDeclaration(this, visitor);
-    registry.addMethodDeclaration(this, visitor);
-    registry.addConstructorDeclaration(this, visitor);
-    registry.addFunctionExpression(this, visitor);
+/// Collects each await occurrence in [node]'s subtree into [out], skipping
+/// nested local functions.
+void _collectAwaitNodes(
+  /// The subtree node currently being walked.
+  AstNode node,
+
+  /// Accumulator of await occurrences.
+  List<AstNode> out,
+) {
+  if (node is AwaitExpression) out.add(node);
+  if (node is ForStatement && node.awaitKeyword != null) {
+    out.add(node);
+  } else if (node is ForElement && node.awaitKeyword != null) {
+    out.add(node);
+  }
+  if (node is FunctionDeclaration) return;
+  for (final child in node.childEntities.whereType<AstNode>()) {
+    _collectAwaitNodes(child, out);
   }
 }
 
-class _Visitor extends SimpleAstVisitor<void> {
-  final AwaitInLoopRule rule;
-  final int limit;
+/// Whether [awaitNode] sits inside a loop before reaching the measured
+/// [scope].
+bool _isInsideLoop(
+  /// The await expression or await-for loop being classified.
+  AstNode awaitNode,
 
-  _Visitor(this.rule, this.limit);
+  /// The declaration whose body is measured.
+  AstNode scope,
 
-  @override
-  void visitFunctionDeclaration(FunctionDeclaration node) => _measure(
-    node,
-    ownFunctionExpression: node.functionExpression,
-    nameToken: node.name,
-  );
-
-  @override
-  void visitMethodDeclaration(MethodDeclaration node) =>
-      _measure(node, nameToken: node.name);
-
-  @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) =>
-      // A constructor body cannot be async; registered for family
-      // consistency (the measurement is provably always 0).
-      _measure(node, sourceRange: node.errorRange);
-
-  @override
-  void visitFunctionExpression(FunctionExpression node) {
-    // A closure inside a named declaration folds into that declaration;
-    // only the outermost standalone closure gets its own measurement.
-    if (!isStandaloneFunctionExpression(node)) return;
-    _measure(node);
-  }
-
-  void _measure(
-    AstNode scope, {
-    AstNode? ownFunctionExpression,
-    Token? nameToken,
-    SourceRange? sourceRange,
-  }) {
-    var count = 0;
-    for (final child in scope.childEntities.whereType<AstNode>()) {
-      _collect(child, scope, ownFunctionExpression, (awaitNode) {
-        if (_isInsideLoop(awaitNode, scope, ownFunctionExpression)) count++;
-      });
-    }
-    if (count <= limit) return;
-    if (sourceRange != null) {
-      rule.reportAtSourceRange(sourceRange, arguments: [count, limit]);
-    } else if (nameToken != null && !nameToken.isSynthetic) {
-      rule.reportAtToken(nameToken, arguments: [count, limit]);
-    } else {
-      rule.reportAtNode(scope, arguments: [count, limit]);
-    }
-  }
-
-  void _collect(
-    AstNode node,
-    AstNode scope,
-    AstNode? ownFunctionExpression,
-    void Function(AwaitExpression) onAwait,
+  /// The scope's own FunctionExpression wrapper, not a boundary.
+  AstNode? ownFunctionExpression,
+) {
+  for (
+    AstNode? current = awaitNode.parent;
+    current != null && current != scope;
+    current = current.parent
   ) {
-    if (node is AwaitExpression) {
-      onAwait(node);
-    }
-    // A nested local function measures on its own: its awaits belong to
-    // it, never to this measurement (no double counting).
-    if (node is FunctionDeclaration) return;
-    for (final child in node.childEntities.whereType<AstNode>()) {
-      _collect(child, scope, ownFunctionExpression, onAwait);
+    if (_isLoop(current)) return true;
+    if (_isFunctionBoundary(current) && current != ownFunctionExpression) {
+      return false;
     }
   }
-
-  static bool _isInsideLoop(
-    AstNode awaitNode,
-    AstNode scope,
-    AstNode? ownFunctionExpression,
-  ) {
-    for (
-      AstNode? current = awaitNode.parent;
-      current != null && current != scope;
-      current = current.parent
-    ) {
-      if (_isLoop(current)) return true;
-      // The declaration's OWN FunctionExpression wrapper is not a
-      // boundary (AST quirk: FunctionDeclaration > FunctionExpression).
-      if (_isFunctionBoundary(current) && current != ownFunctionExpression) {
-        return false;
-      }
-    }
-    return false;
-  }
-
-  static bool _isLoop(AstNode node) =>
-      node is ForStatement ||
-      node is ForElement ||
-      node is WhileStatement ||
-      node is DoStatement;
-
-  static bool _isFunctionBoundary(AstNode node) =>
-      node is FunctionDeclaration ||
-      node is MethodDeclaration ||
-      node is ConstructorDeclaration ||
-      node is FunctionExpression;
+  return false;
 }
+
+/// Whether [node] is a loop form counted by the gate.
+bool _isLoop(
+  /// The node to classify.
+  AstNode node,
+) =>
+    node is ForStatement ||
+    node is ForElement ||
+    node is WhileStatement ||
+    node is DoStatement;
+
+/// Whether [node] is a function boundary that stops await attribution.
+bool _isFunctionBoundary(
+  /// The node to classify.
+  AstNode node,
+) =>
+    node is FunctionDeclaration ||
+    node is MethodDeclaration ||
+    node is ConstructorDeclaration ||
+    node is FunctionExpression;

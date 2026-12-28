@@ -24,8 +24,8 @@ import 'package:test/test.dart';
 /// with minimal code, and the manual verification run matched this map 1:1.
 const _dirtyExpected = <String, int>{
   'pqt_debt_markers': 1,
-  // Suppression proof: the fixture has TWO await-in-loop functions; the
-  // second is silenced by an ignore comment, so the count stays 1.
+  // firstAwaits fires; secondAwaits suppresses its await-in-loop finding
+  // with `// ignore: pqt_dart/pqt_await_in_loop` directly above the await.
   'pqt_await_in_loop': 1,
   'pqt_duplication': 1,
   'pqt_cognitive_complexity': 1,
@@ -94,8 +94,8 @@ void main() {
       // Warning severity is fatal by default -> exit 2 (PLAN phase-1 proof).
       expect(result.exitCode, 2, reason: '${result.stdout}\n${result.stderr}');
       final output = result.stdout as String;
-      // Exactly the 10 predicted pqt_ warnings and nothing else: no built-in
-      // diagnostics leak into the fixture.
+      // Exactly the 10 predicted pqt_ warnings and nothing else: no
+      // built-in diagnostics leak into the fixture.
       expect(_diagnosticLines(output), 10);
       expect(_pqtCounts(output), _dirtyExpected);
     },

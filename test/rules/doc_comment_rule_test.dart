@@ -105,6 +105,36 @@ void outer() {
 ''');
   }
 
+  void test_local_function_with_multiline_doc_is_clean() async {
+    // Regression: `precedingComments` yields the FIRST comment of a
+    // multi-line block; the rule must judge adjacency from the LAST
+    // comment (the one closest to the declaration).
+    await assertNoDiagnostics('''
+void outer() {
+  /// Runs the inner step.
+  /// Explains what the inner step does.
+  void inner() {}
+  inner();
+}
+''');
+  }
+
+  void test_local_function_with_plain_comment_after_doc_violates() async {
+    // A plain comment BELOW the doc block breaks adjacency: the doc is
+    // no longer the last comment directly above the declaration.
+    final source = '''
+void outer() {
+  /// Runs the step.
+  // Wait, reconsidering.
+  void inner() {}
+  inner();
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('inner'), 'inner'.length),
+    ]);
+  }
+
   void test_private_method_without_doc_violates() async {
     final source = '''
 class C {
@@ -397,5 +427,195 @@ void main() {
 }
 ''';
     await assertNoDiagnostics(source);
+  }
+
+  // ---------------------------------------------------------------------
+  // T8-B3 gap fixes: enum privacy, multi-variable lists, annotated local
+  // functions, unnamed extensions, ignore-in-gap allowance.
+  // ---------------------------------------------------------------------
+
+  void test_public_enum_member_of_private_enum_violates() async {
+    // Gap fix: members hang off an EnumBody, so the owner-privacy check
+    // must look through it — a public-named constant of a private enum
+    // is private API. The enum itself is documented to isolate the
+    // constant as the only report target.
+    final source = '''
+/// The enum.
+enum _E { a }
+
+void main() {
+  _E.a;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('{ a }') + 2, 'a'.length),
+    ]);
+  }
+
+  void
+  test_variable_list_with_private_member_violates_at_first_variable() async {
+    // Gap fix: ANY private variable makes the list private API (the doc
+    // covers the whole list); the report names the first variable.
+    final source = '''
+int visible = 1, _hidden = 2;
+
+void main() {
+  visible;
+  _hidden;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('visible'), 'visible'.length),
+    ]);
+  }
+
+  void test_annotated_local_function_with_doc_is_clean() async {
+    // Gap fix: the doc comment of an annotated local function attaches
+    // to the annotation's '@' token, not to the code token behind the
+    // metadata; scanning the chain from the code token missed the doc
+    // and false-fired.
+    await assertNoDiagnostics('''
+class Ann {
+  const Ann();
+}
+
+void outer() {
+  /// Doc.
+  @Ann()
+  void inner() {}
+  inner();
+}
+''');
+  }
+
+  void test_unnamed_extension_member_violates() async {
+    // Gap fix: an unnamed extension has no public name, so its members
+    // are private API even when their names are public. The extension
+    // itself is documented to isolate the member as the only target.
+    final source = '''
+/// Extends int.
+extension on int {
+  int doubled() => this * 2;
+}
+
+void main() {
+  (1).doubled();
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('doubled'), 'doubled'.length),
+    ]);
+  }
+
+  void test_ignore_comment_between_doc_and_declaration_is_allowed() async {
+    // Ignore-in-gap allowance: an `// ignore:` directive between doc and
+    // declaration does not break adjacency. The directive names an
+    // UNRELATED code on purpose: the analyzer's own suppression of
+    // pqt_doc_comment would otherwise mask the rule-level behaviour.
+    await assertNoDiagnostics('''
+/// Doc.
+// ignore: unrelated_lint
+void _helper() {}
+
+void main() {
+  _helper();
+}
+''');
+  }
+
+  // ---------------------------------------------------------------------
+  // Super formal exemption (D2-W0 adjudication): analyzer 14.x never
+  // attaches a doc comment to super formal parameters, so the gate
+  // exempts them; regular and field formals in the same position still
+  // fire (over-skip guards).
+  // ---------------------------------------------------------------------
+
+  void test_super_formal_in_private_class_without_doc_is_clean() async {
+    // The private class makes the ctor parameters private API, but super
+    // formals are exempt — the base class's field docs carry the
+    // semantics. Pre-exemption this fired on every such parameter.
+    await assertNoDiagnostics('''
+class Base {
+  Base(this.gizmo);
+
+  final int gizmo;
+}
+
+/// Extends Base.
+class _Derived extends Base {
+  /// Creates the derived object.
+  _Derived(super.gizmo);
+}
+
+void main() {
+  _Derived(1).gizmo;
+}
+''');
+  }
+
+  void test_super_formal_with_adjacent_doc_is_clean() async {
+    // An adjacent `///` doc is present but never attaches to the AST
+    // node (the measured behaviour the exemption encodes): still clean.
+    await assertNoDiagnostics('''
+class Base {
+  Base(this.gizmo);
+
+  final int gizmo;
+}
+
+/// Extends Base.
+class _Derived extends Base {
+  /// Creates the derived object.
+  _Derived(
+    /// The base value.
+    super.gizmo,
+  );
+}
+
+void main() {
+  _Derived(1).gizmo;
+}
+''');
+  }
+
+  void test_regular_formal_in_private_class_still_fires() async {
+    // Over-skip guard: only super formals are exempt; a regular formal
+    // of a private class ctor is still private API.
+    final source = '''
+/// A private class.
+class _Holder {
+  /// Creates the holder.
+  _Holder(int widget);
+}
+
+void main() {
+  _Holder(1);
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('widget'), 'widget'.length),
+    ]);
+  }
+
+  void test_field_formal_in_private_class_still_fires() async {
+    // Over-skip guard: a field formal (`this.x` on the class's own
+    // field) is not a super formal and still fires when undocumented.
+    final source = '''
+/// A private class.
+class _Holder {
+  /// The stored value.
+  int widget;
+
+  /// Creates the holder.
+  _Holder(this.widget);
+}
+
+void main() {
+  _Holder(1);
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('this.widget') + 'this.'.length, 'widget'.length),
+    ]);
   }
 }

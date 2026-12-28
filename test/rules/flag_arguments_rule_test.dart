@@ -215,4 +215,52 @@ class S {
 void f(bool a, bool b) {}
 ''');
   }
+
+  // ---------------------------------------------------------------------
+  // @override exemption (T8-B3 adjudication)
+  // ---------------------------------------------------------------------
+
+  // FINDING (T8-B3 adjudication): an overriding member's parameter list
+  // is dictated by the base-class signature — counting its bools would
+  // demand an API change the override cannot make alone. Both sides of
+  // the adjudication are pinned here: the annotated override is EXEMPT,
+  // the identical un-annotated member still fires.
+  void test_override_member_is_exempt() async {
+    _useLimit(1);
+    final source = '''
+abstract class Base {
+  void run(bool a, bool b);
+}
+
+class Impl extends Base {
+  @override
+  void run(bool a, bool b) {}
+}
+''';
+    // Base's own declaration still fires (2 bools > limit 1); the
+    // @override in Impl is exempt, so exactly ONE diagnostic -- at
+    // Base's bodyless declaration.
+    await assertDiagnostics(source, [
+      lint(source.indexOf('run(bool a, bool b);'), 'run'.length),
+    ]);
+  }
+
+  void test_unannotated_same_shape_still_fires() async {
+    _useLimit(1);
+    final source = '''
+abstract class Base {
+  void run(bool a, bool b);
+}
+
+class Impl extends Base {
+  void run(bool a, bool b) {}
+}
+''';
+    // Same fixture minus the annotation: BOTH declarations fire, in
+    // source order.
+    await assertDiagnostics(source, [
+      lint(source.indexOf('run(bool a, bool b);'), 'run'.length),
+      lint(source.indexOf('run(bool a, bool b) {}'), 'run'.length),
+    ]);
+  }
 }

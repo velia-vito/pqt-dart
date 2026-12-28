@@ -1,13 +1,11 @@
-import 'package:analyzer/analysis_rule/analysis_rule.dart';
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
-import '../pqt_config_access.dart';
+import '../support/rule_scaffold.dart';
 
 /// Reports files whose debt-marker count exceeds the configured limit
 /// (`debt_markers.limit`, default 10).
@@ -31,12 +29,12 @@ import '../pqt_config_access.dart';
 /// (sloc convention). A comments-only file (no code tokens) reports at
 /// the first comment instead -- the count must never be skipped just
 /// because there is no code to anchor at (S7-7).
-class DebtMarkersRule extends AnalysisRule {
+class DebtMarkersRule extends PqtGateRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_debt_markers',
-    'File has {0} debt-marker comments (TODO/FIXME/HACK/XXX), '
-        'exceeding the limit of {1}.',
+    '{0} has {1} debt-marker comments (TODO/FIXME/HACK/XXX), '
+        'exceeding the limit of {2}.',
     correctionMessage:
         'Resolve the debt markers or track them in the issue tracker '
         'instead of the source.',
@@ -46,15 +44,17 @@ class DebtMarkersRule extends AnalysisRule {
   /// The four markers, matched case-sensitively at word boundaries.
   static final _marker = RegExp(r'\b(TODO|FIXME|HACK|XXX)\b');
 
-  final PqtConfig? _config;
-
   /// Creates the rule.
   ///
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time. The argument is
-  /// positional so the private field can use an initializing formal.
-  DebtMarkersRule([this._config])
-    : super(name: 'pqt_debt_markers', description: 'Debt markers per file.');
+  /// positional and forwards to the scaffold base class, which injects
+  /// it as the rule's config override.
+  DebtMarkersRule([
+    /// The optional config override, or `null` to consult the project's
+    /// `pqt_dart.yaml` at analysis time.
+    PqtConfig? config,
+  ]) : super(code, 'Debt markers per file.', config);
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -64,23 +64,41 @@ class DebtMarkersRule extends AnalysisRule {
     RuleVisitorRegistry registry,
     RuleContext context,
   ) {
-    final config = _config ?? pqtConfigFor(context);
-    if (!config.isEnabled('debt_markers') || !fileInScope(context, config)) {
-      return;
-    }
-    final limit = config.limit('debt_markers')!;
-    registry.addCompilationUnit(this, _Visitor(this, limit));
+    final config = openGateConfig(context, 'debt_markers');
+    if (config == null) return;
+    registry.addCompilationUnit(
+      this,
+      _Visitor(this, config.limit('debt_markers')!, context),
+    );
   }
 }
 
-class _Visitor extends SimpleAstVisitor<void> {
-  final DebtMarkersRule rule;
-  final int limit;
+/// Walks the unit's token chain and counts the debt markers (TODO,
+/// FIXME, HACK, XXX) in its comments, reporting the unit when the
+/// count exceeds the limit.
+class _Visitor extends PqtUnitVisitor {
+  /// Binds the owning rule, the limit and the context via the scaffold
+  /// base class.
+  _Visitor(
+    /// The rule that reports the violation when the limit is exceeded.
+    super.rule,
 
-  _Visitor(this.rule, this.limit);
+    /// The maximum number of debt-marker comments allowed per file.
+    super.limit,
 
+    /// The analysis context used to name the analyzed file in the
+    /// diagnostic.
+    super.context,
+  );
+
+  /// Reports the unit at its first code token (or at the first comment
+  /// when the file has no code) when the number of debt-marker comments
+  /// exceeds the limit.
   @override
-  void visitCompilationUnit(CompilationUnit node) {
+  void visitCompilationUnit(
+    /// The visited compilation unit whose comments are scanned.
+    CompilationUnit node,
+  ) {
     var markers = 0;
     Token? anchor;
     Token? firstComment;
@@ -108,7 +126,10 @@ class _Visitor extends SimpleAstVisitor<void> {
     // comment exists, so the fallback is never null when firing.
     final reportAt = anchor ?? firstComment;
     if (markers > limit && reportAt != null) {
-      rule.reportAtToken(reportAt, arguments: [markers, limit]);
+      rule.reportAtToken(
+        reportAt,
+        arguments: [fileNameFor(context), markers, limit],
+      );
     }
   }
 }

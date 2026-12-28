@@ -281,4 +281,26 @@ class India {
 }
 ''');
   }
+
+  // Extension types are measured like the other class-like declarations
+  // (same element-resolution path; the resolved ExtensionTypeElement is
+  // an InstanceElement, so the guard passes). Own {use} + called {run}
+  // -> RFC 2 -> fires at limit 1. (Extension types cannot declare
+  // instance fields, so the member is a method.)
+
+  void test_extension_type_response_set_fires_at_limit_1() async {
+    _useLimit(1);
+    final source = '''
+class Helper {
+  int run() => 0;
+}
+
+extension type Widget(int id) {
+  int use(Helper h) => h.run();
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Widget'), 'Widget'.length),
+    ]);
+  }
 }

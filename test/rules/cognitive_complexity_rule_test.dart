@@ -261,7 +261,8 @@ void xi() {
 
   void test_closure_bodies_count_toward_enclosing_function() async {
     _useLimit(1);
-    // The closure body contributes to omicron's score: if +1, && run +1.
+    // The closure body contributes to omicron's score: the if sits at the
+    // closure body's depth (+1 plus depth 1), the && run adds +1.
     final source = '''
 void omicron(bool a) {
   [true].forEach((x) {
@@ -376,10 +377,175 @@ void host() {
   };
 }
 ''';
-    // The closure folds into host's score (2 > 1): one lint, at the
-    // declaration name — never a second one at the closure.
+    // The closure folds into host's score (4 > 1: each if sits at the
+    // closure body's depth+1): one lint, at the declaration name — never
+    // a second one at the closure.
     await assertDiagnostics(source, [
       lint(source.indexOf('host'), 'host'.length),
+    ]);
+  }
+
+  // ---------------------------------------------------------------------
+  // T8-B1 regressions: firing-semantics fixes (case-clause guards,
+  // collection elements, else-chain conditions, closure body depth). Each
+  // fixture's measured score is pinned via messageContainsAll.
+  // ---------------------------------------------------------------------
+
+  void test_else_if_chained_condition_scores_at_chain_depth() async {
+    _useLimit(2);
+    // if +1, the chained `else if` +1 flat, and the chained condition's
+    // `&&` run +1 at the chain's own depth: E=3. Under the old semantics
+    // the chained condition was not scored, so this was clean at limit 2.
+    final source = '''
+void chi(bool a, bool b, bool c) {
+  if (a) {} else if (b && c) {}
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('chi'),
+        'chi'.length,
+        messageContainsAll: [
+          'chi has a cognitive complexity of 3, exceeding the limit of 2.',
+        ],
+      ),
+    ]);
+  }
+
+  void test_if_case_guard_scores_at_the_ifs_depth() async {
+    _useLimit(1);
+    // The if earns +1 and its case clause's `when` guard +1 at the if's
+    // own depth (a CaseClause header condition): E=2.
+    final source = '''
+void psi(Object? x) {
+  if (x case final int n when n > 0) {}
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('psi'),
+        'psi'.length,
+        messageContainsAll: [
+          'psi has a cognitive complexity of 2, exceeding the limit of 1.',
+        ],
+      ),
+    ]);
+  }
+
+  void test_switch_statement_case_guard_scores_at_member_depth() async {
+    _useLimit(2);
+    // The switch earns +1 at depth 0 and the member's `when` guard +1
+    // plus the member depth 1 (a SwitchPatternCase): E=3.
+    final source = '''
+void upsilon(int x, int y) {
+  switch (x) {
+    case final int n when n > y:
+      break;
+    default:
+      break;
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('upsilon'),
+        'upsilon'.length,
+        messageContainsAll: [
+          'upsilon has a cognitive complexity of 3, exceeding the limit of 2.',
+        ],
+      ),
+    ]);
+  }
+
+  void test_switch_expression_case_guard_earns_nothing() async {
+    _useLimit(1);
+    // T8-B1 adjudication (docs follow code): the switch earns +1 and the
+    // guard's `&&` run +1, but the `when` guard itself earns NOTHING —
+    // switch-expression cases are `SwitchExpressionCase` nodes, which the
+    // scorer does not handle (the case kinds share no common public
+    // interface), so they fall through to the children walk. Measured:
+    // E=2.
+    final source = '''
+int phi(Object? x, bool c) => switch (x) {
+  final int n when n > 0 && c => n,
+  _ => 0,
+};
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('phi'),
+        'phi'.length,
+        messageContainsAll: [
+          'phi has a cognitive complexity of 2, exceeding the limit of 1.',
+        ],
+      ),
+    ]);
+  }
+
+  void test_if_element_else_if_chain_scores() async {
+    _useLimit(1);
+    // The if element earns +1 and the chained `else if` element +1 flat:
+    // E=2. Under the old semantics collection if-elements were not
+    // handled at all, so this scored 0 and was clean at limit 1.
+    final source = '''
+void xi(bool a, bool b) {
+  final xs = [if (a) 1 else if (b) 2 else 3];
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('xi'),
+        'xi'.length,
+        messageContainsAll: [
+          'xi has a cognitive complexity of 2, exceeding the limit of 1.',
+        ],
+      ),
+    ]);
+  }
+
+  void test_for_element_body_sits_one_level_deeper() async {
+    _useLimit(2);
+    // The for element earns +1 at depth 0 and its body element (a
+    // CollectionElement) sits one level deeper, so the ternary inside
+    // scores +1 plus depth 1: E=3. Under the old semantics the for
+    // element was not handled, so the ternary scored at depth 0 (E=1,
+    // clean at limit 2).
+    final source = '''
+void nu(bool a) {
+  final xs = [for (final i in [1]) a ? i : 0];
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('nu'),
+        'nu'.length,
+        messageContainsAll: [
+          'nu has a cognitive complexity of 3, exceeding the limit of 2.',
+        ],
+      ),
+    ]);
+  }
+
+  void test_closure_body_scores_one_level_deeper() async {
+    _useLimit(2);
+    // The folded closure body sits one level deeper: the if inside scores
+    // +1 plus depth 1 and the `&&` run +1: E=3. Under the old semantics
+    // the closure body was scored at depth 0 (E=2, clean at limit 2).
+    final source = '''
+void omicron(bool a) {
+  [true].forEach((x) {
+    if (a && x) {}
+  });
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('omicron'),
+        'omicron'.length,
+        messageContainsAll: [
+          'omicron has a cognitive complexity of 3, exceeding the limit of 2.',
+        ],
+      ),
     ]);
   }
 }

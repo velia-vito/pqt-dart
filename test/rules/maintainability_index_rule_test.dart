@@ -19,7 +19,9 @@ gates:
 
 /// Builds a config that disables the maintainability-index gate. The
 /// [limit] keeps a firing-capable value so the disabled test is not
-/// vacuous (the rule would report everything at that limit if enabled).
+/// vacuous (the rule would report everything at that limit if enabled;
+/// 100 — the maximum legal limit, T8-B3 — fires on EVERY declaration,
+/// since the index is strictly below 100).
 PqtConfig miConfigDisabled(int limit) => PqtConfig.parseYaml('''
 gates:
   maintainability_index:
@@ -52,18 +54,18 @@ class MaintainabilityIndexRuleTest extends AnalysisRuleTest {
   //     return a + b;
   //   }
   //
-  // V: N = 16 tokens, n = 12 distinct (the halstead gate's golden:
-  //    operands {add, a, b} = 3 distinct + operators 9 distinct)
-  //    -> V = 16 * log2(12) ~= 57.3594.
+  // V: N = 16 tokens, n = 5 distinct (the halstead gate's golden:
+  //    operands {int, add, a, b} = 4 distinct + operator {'+'} = 1)
+  //    -> V = 16 * log2(5) ~= 37.1508.
   // G: the body holds no decisions -> 1.
   // S: 3 code lines.
-  // MI = (171 - 5.2*ln(57.3594) - 0.23*1 - 16.2*ln(4)) * 100/171
-  //    = (171 - 21.0566 - 0.23 - 22.4580) * 100/171
-  //    ~= 127.2555 * 100/171 ~= 74.42.
+  // MI = (171 - 5.2*ln(37.1508) - 0.23*1 - 16.2*ln(4)) * 100/171
+  //    = (171 - 18.7978 - 0.23 - 22.4579) * 100/171
+  //    ~= 129.5143 * 100/171 ~= 75.7392.
   // ---------------------------------------------------------------------
 
   void test_below_limit_violates() async {
-    _useLimit(75);
+    _useLimit(76);
     final source = '''
 int add(int a, int b) {
   return a + b;
@@ -75,7 +77,7 @@ int add(int a, int b) {
   }
 
   void test_at_or_above_limit_is_clean() async {
-    _useLimit(74);
+    _useLimit(75);
     await assertNoDiagnostics('''
 int add(int a, int b) {
   return a + b;
@@ -84,27 +86,34 @@ int add(int a, int b) {
   }
 
   // ---------------------------------------------------------------------
-  // Empty body: void noop() {}
-  // V: 6 tokens, all distinct -> V = 6 * log2(6) ~= 15.5098.
+  // Minimal body (one line -> S = 1): void noop() { sink(1); }
+  // V: N = 11 tokens; operands {noop, sink, 1} = 3 distinct, no true
+  //    operators -> n = 3 -> V = 11 * log2(3) ~= 17.4346.
   // G = 1, S = 1.
-  // MI = (171 - 5.2*ln(15.5098) - 0.23 - 16.2*ln(2)) * 100/171
-  //    ~= 145.2854 * 100/171 ~= 84.96.
+  // MI = (171 - 5.2*ln(17.4346) - 0.23 - 16.2*ln(2)) * 100/171
+  //    ~= 144.6770 * 100/171 ~= 84.6065.
+  // (`void noop() {}` alone would have n = 1 -> V = 0 -> ln(V)
+  // undefined -> the rule skips it; the body call keeps n >= 2.
+  // `void sink(int x) {}` keeps the fixture analyzer-clean; its own
+  // MI ~= 85.57 stays clean at 85/84.)
   // ---------------------------------------------------------------------
 
-  void test_empty_body_violates_at_limit_85() async {
+  void test_minimal_body_violates_at_limit_85() async {
     _useLimit(85);
     final source = '''
-void noop() {}
+void noop() { sink(1); }
+void sink(int x) {}
 ''';
     await assertDiagnostics(source, [
       lint(source.indexOf('noop'), 'noop'.length),
     ]);
   }
 
-  void test_empty_body_is_clean_at_limit_84() async {
+  void test_minimal_body_is_clean_at_limit_84() async {
     _useLimit(84);
     await assertNoDiagnostics('''
-void noop() {}
+void noop() { sink(1); }
+void sink(int x) {}
 ''');
   }
 
@@ -112,10 +121,11 @@ void noop() {}
   // Scoping: nested named functions are measured on their own; their
   // tokens and lines stay out of the enclosing function's measures.
   //
-  // Outer: V = 10 * log2(8) = 30, G = 1, S = 3 (its own lines only --
-  //   the inner declaration's lines are excluded) -> MI ~= 76.39.
-  // Inner: V = 33 * log2(16) = 132, G = 1, S = 8 -> MI ~= 64.20.
-  // sink:  V = 8 * log2(8) = 24, G = 1, S = 1 -> MI ~= 83.63.
+  // Outer: V = 10 * log2(2) = 10, G = 1, S = 3 (its own lines only --
+  //   the inner declaration's lines are excluded) -> MI ~= 79.73.
+  // Inner: V = 36 * log2(10) ~= 119.59 (operands {innerFn, int, a, b,
+  //   c, sink, 1, 2, 3} + operator '='), G = 1, S = 8 -> MI ~= 64.50.
+  // sink:  V = 8 * log2(3) ~= 12.68, G = 1, S = 1 -> MI ~= 85.57.
   // At limit 70 only the inner function violates.
   // ---------------------------------------------------------------------
 
@@ -148,14 +158,18 @@ void sink(int x) {}
   // constructors (the class name when unnamed, the full qualified
   // `Class.name` when named), the whole expression for standalone
   // closures. Fields are not functions -- never measured.
-  // At limit 200 every measured function violates: MI is always below
-  // 100 (all three formula penalties are strictly positive).
+  // At limit 100 — the maximum legal limit (T8-B3 config bound) —
+  // every measured function violates: MI is always strictly below 100
+  // (all three formula penalties are strictly positive).
+  // The closure carries TWO literals: a single-lexeme closure
+  // (`() => 3`) has n = 1 -> V = 0 -> the index is undefined and the
+  // rule skips it.
   // `late final` keeps the fixture analyzer-clean: the unnamed ctor
   // must not need to initialize a final field.
   // ---------------------------------------------------------------------
 
   void test_all_declaration_forms_report() async {
-    _useLimit(200);
+    _useLimit(100);
     final source = '''
 class Epsilon {
   Epsilon() {
@@ -173,7 +187,7 @@ class Epsilon {
   }
 }
 
-final handler = () => 3;
+final handler = () => 3 + 4;
 
 void sink(int x) {}
 ''';
@@ -185,7 +199,7 @@ void sink(int x) {}
       // ('Epsilon.named'), starting at the class name.
       lint(source.indexOf('Epsilon.named'), 'Epsilon.named'.length),
       lint(source.indexOf('zeta'), 'zeta'.length),
-      lint(source.indexOf('() => 3'), '() => 3'.length),
+      lint(source.indexOf('() => 3 + 4'), '() => 3 + 4'.length),
       // 'sink(int' anchors the DECLARATION (the ctor bodies call sink
       // earlier in the file).
       lint(source.indexOf('sink(int'), 'sink'.length),
@@ -196,22 +210,25 @@ void sink(int x) {}
   // Bodyless forms are measured from their header tokens -- the family
   // convention established by the halstead gate (round-2 adjudication
   // N1: abstract methods measure). On analyzer 14.7.0 a bodyless method
-  // (`void hook();`) or semicolon-bodied constructor (`Gamma(this.value);`)
-  // carries a NON-NULL empty body, so the index is computable: G = 1,
-  // S = 1.
+  // (`void hook(int x);`) or semicolon-bodied constructor
+  // (`Gamma(this.value);`) carries a NON-NULL empty body, so the index
+  // is computable: G = 1, S = 1.
   //
-  // hook:     V = 5 * log2(5) ~= 11.61 -> MI ~= 85.84.
-  // Gamma:    V = 7 * log2(7) ~= 19.65 -> MI ~= 84.24.
-  // concrete: V = 9 * log2(9) ~= 28.53, S = 3 -> MI ~= 76.54.
-  // sink:     V = 8 * log2(8) = 24 -> MI ~= 83.63.
-  // All below 200: every form fires.
+  // hook:     N = 7, operands {hook, int, x} = 3 distinct, n = 3,
+  //           V = 7 * log2(3) ~= 11.09 -> MI ~= 85.98.
+  // Gamma:    V = 7 * log2(2) = 7 -> MI ~= 87.38.
+  // concrete: V = 9 * log2(3) ~= 14.26, S = 3 -> MI ~= 78.65.
+  // sink:     V = 8 * log2(3) ~= 12.68 -> MI ~= 85.57.
+  // All below 100: every form fires. (A parameterless `void hook();`
+  // would have n = 1 -> V = 0 -> skipped: header tokens alone can be
+  // single-lexeme too.)
   // ---------------------------------------------------------------------
 
   void test_bodyless_forms_measure_header_tokens() async {
-    _useLimit(200);
+    _useLimit(100);
     final source = '''
 abstract class Delta {
-  void hook();
+  void hook(int x);
 
   int concrete() {
     return 1;
@@ -236,7 +253,7 @@ void sink(int x) {}
   }
 
   void test_disabled_gate_reports_nothing() async {
-    _useRule(MaintainabilityIndexRule(miConfigDisabled(200)));
+    _useRule(MaintainabilityIndexRule(miConfigDisabled(100)));
     final source = '''
 class Epsilon {
   Epsilon() {

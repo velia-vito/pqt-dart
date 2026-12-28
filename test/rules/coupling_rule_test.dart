@@ -167,11 +167,31 @@ class Subject extends Sup with Mix implements Ifc {
 ''');
   }
 
-  void test_core_types_count_at_limit() async {
-    // PLAN §2 is literal: every distinct other class-like element
-    // counts — including core SDK types. `void` never resolves.
-    // (One assert per test — the framework caches per-file results.)
-    _useLimit(2);
+  // dart:core exclusion (T8 B2): elements declared in `dart:core`
+  // never count. The first test is the discriminating pair: a
+  // non-core type PLUS two core types stays clean at limit 1 (it would
+  // FIRE at limit 1 if core types still counted). The second pins the
+  // pure case: a declaration whose only references are core types
+  // references nothing countable.
+  // (One assert per test — the framework caches per-file results.)
+
+  void test_core_types_are_excluded() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Only {}
+
+class Subject {
+  Only? a;
+
+  int? b;
+
+  String? c;
+}
+''');
+  }
+
+  void test_core_types_only_references_are_clean() async {
+    _useLimit(1);
     await assertNoDiagnostics('''
 class Subject {
   int? a;
@@ -179,20 +199,6 @@ class Subject {
   String? b;
 }
 ''');
-  }
-
-  void test_core_types_count_violates() async {
-    _useLimit(1);
-    final source = '''
-class Subject {
-  int? a;
-
-  String? b;
-}
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Subject'), 'Subject'.length),
-    ]);
   }
 
   void test_generic_type_parameters_do_not_count() async {
@@ -266,9 +272,10 @@ mixin M {
   }
 
   void test_extension_declaration_is_measured() async {
-    // The `on` clause type counts like any other type reference, so
-    // this extension couples to int, T1 and T2.
-    _useLimit(2);
+    // The `on` clause type counts like any other type reference; `int`
+    // is dart:core and no longer counts (T8 B2), so this extension
+    // couples to T1 and T2.
+    _useLimit(1);
     final source = '''
 class T1 {}
 
@@ -281,6 +288,93 @@ extension X on int {
 }
 ''';
     await assertDiagnostics(source, [lint(source.indexOf('X '), 'X'.length)]);
+  }
+
+  // Extension type declarations are measured like the other class-like
+  // declarations (master-plan audit row: registration covers all three
+  // element families). T1 and T2 count -> 2 references -> fires at
+  // limit 1. The representation type is a NamedType like any other
+  // (here `int`: dart:core, excluded). Extension types cannot declare
+  // instance fields, so the members are methods.
+
+  void test_extension_type_declaration_is_measured() async {
+    _useLimit(1);
+    final source = '''
+class T1 {}
+
+class T2 {}
+
+extension type Wrapper(int id) {
+  T1? f1() => null;
+
+  T2? f2() => null;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Wrapper'), 'Wrapper'.length),
+    ]);
+  }
+
+  // Dot shorthands (stable since Dart 3.10): `.create()` resolves to
+  // Alpha.create (a ConstructorElement owned by Alpha) and `.make()`
+  // to Beta.make (a MethodElement owned by Beta); the reference counts
+  // toward the enclosing class-like declaration. Subject couples to
+  // Alpha and Beta -> 2 references -> fires at limit 1.
+
+  void test_dot_shorthand_invocations_count_their_owner() async {
+    _useLimit(1);
+    final source = '''
+class Alpha {
+  Alpha.create();
+}
+
+class Beta {
+  static Beta make() => Beta();
+}
+
+class Subject {
+  Alpha a() => .create();
+
+  Beta b() => .make();
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Subject'), 'Subject'.length),
+    ]);
+  }
+
+  // Shorthand references to the declaration's OWN element never count
+  // (same self-exclusion as written-out references). Shorthand resolves
+  // static members and constructors only, so the fixture's shorthand
+  // targets are a constructor and a static method.
+
+  void test_dot_shorthand_self_reference_does_not_count() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Self {
+  Self.create();
+
+  static Self make() => Self.create();
+
+  Self copy() => .create();
+
+  Self pick() => .make();
+}
+''');
+  }
+
+  // `.tryParse('1')` resolves to int.tryParse (a static MethodElement);
+  // int is declared in dart:core -> excluded, so the declaration stays
+  // clean even though it references a member of a class-like element.
+  // (Shorthand resolves static members and constructors only.)
+
+  void test_dot_shorthand_into_a_core_type_does_not_count() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Subject {
+  int? n() => .tryParse('1');
+}
+''');
   }
 
   void test_disabled_gate_reports_nothing() async {

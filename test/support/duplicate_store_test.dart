@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
@@ -282,5 +283,233 @@ void main() {
     }
     // The orphan entry was deleted.
     expect(entryFiles(), isEmpty);
+  });
+
+  test('directive tokens are excluded from fingerprints', () {
+    // G1/P2: import lines are scope plumbing, not code shape. Two files
+    // with IDENTICAL bodies but DIFFERENT imports must fingerprint
+    // identically -- every gram of either file counts both files.
+    const body = 'void shared() { sink(1); }\n';
+    const contentA = "import 'dart:math';\n$body";
+    const contentB = "import 'dart:io';\n$body";
+    final pathA = pathIn('a.dart');
+    final pathB = pathIn('b.dart');
+    File(pathA).writeAsStringSync(contentA);
+    File(pathB).writeAsStringSync(contentB);
+    store.ensureLoaded(minTokens: 3);
+    store.recordFile(
+      path: pathA,
+      tokens: tokensOf(contentA),
+      minTokens: 3,
+      content: contentA,
+    );
+    store.recordFile(
+      path: pathB,
+      tokens: tokensOf(contentB),
+      minTokens: 3,
+      content: contentB,
+    );
+    final gramsA = computeGrams(tokensOf(contentA), 3);
+    expect(gramsA, isNotEmpty);
+    for (final g in gramsA.toSet()) {
+      expect(
+        store.fileCountFor(g),
+        2,
+        reason: 'bodies match once the directive ranges drop out',
+      );
+    }
+  });
+
+  test('identical directive-only files record no grams', () {
+    // G1/P2: a file whose entire content is one import directive has NO
+    // fingerprint tokens -- identical import blocks alone must not
+    // register as shared duplication.
+    const only = "import 'dart:math';\n";
+    final pathA = pathIn('a.dart');
+    final pathB = pathIn('b.dart');
+    File(pathA).writeAsStringSync(only);
+    File(pathB).writeAsStringSync(only);
+    store.ensureLoaded(minTokens: 3);
+    store.recordFile(
+      path: pathA,
+      tokens: tokensOf(only),
+      minTokens: 3,
+      content: only,
+    );
+    store.recordFile(
+      path: pathB,
+      tokens: tokensOf(only),
+      minTokens: 3,
+      content: only,
+    );
+    expect(entryFiles(), hasLength(2));
+    for (final file in entryFiles()) {
+      final decoded = jsonDecode(file.readAsStringSync());
+      expect(
+        (decoded as Map<String, Object?>)['grams'],
+        isEmpty,
+        reason: 'directive-only file has no tokens, hence no grams',
+      );
+    }
+  });
+
+  test('pre-version-2 entries are ignored and self-heal', () {
+    // G1/P3: a format-1 entry (no formatVersion field) must be dropped
+    // on load -- ignored, not crashed -- so stale-schema grams never
+    // mix with the normalized fingerprints.
+    final path = pathIn('a.dart');
+    File(path).writeAsStringSync(aContent);
+    store.ensureLoaded(minTokens: 3);
+    store.recordFile(
+      path: path,
+      tokens: tokensOf(aContent),
+      minTokens: 3,
+      content: aContent,
+    );
+    final entry = entryFiles().single;
+    final decoded =
+        jsonDecode(entry.readAsStringSync()) as Map<String, Object?>;
+    decoded.remove('formatVersion');
+    entry.writeAsStringSync(jsonEncode(decoded));
+    final reloaded = DuplicateStore(tempRoot.path);
+    reloaded.ensureLoaded(minTokens: 3); // must not throw
+    for (final g in computeGrams(tokensOf(aContent), 3).toSet()) {
+      expect(reloaded.fileCountFor(g), 0, reason: 'stale-format entry dropped');
+    }
+    expect(entryFiles(), isEmpty, reason: 'self-healed');
+  });
+
+  test('evictFile drops the entry from memory and disk', () {
+    // G1/P4: the duplication rule evicts files that fall below
+    // min_tokens (T8 wiring); the stale fingerprint must stop counting
+    // immediately -- in memory AND on disk.
+    final path = pathIn('a.dart');
+    File(path).writeAsStringSync(aContent);
+    store.ensureLoaded(minTokens: 3);
+    store.recordFile(
+      path: path,
+      tokens: tokensOf(aContent),
+      minTokens: 3,
+      content: aContent,
+    );
+    expect(entryFiles(), hasLength(1));
+    final grams = computeGrams(tokensOf(aContent), 3).toSet();
+    expect(store.fileCountFor(grams.first), 1);
+    store.evictFile(path);
+    for (final g in grams) {
+      expect(store.fileCountFor(g), 0, reason: 'evicted gram dropped');
+    }
+    expect(entryFiles(), isEmpty, reason: 'entry file deleted');
+    // Evicting an unrecorded path is a no-op beyond the disk delete.
+    store.evictFile(pathIn('never.dart'));
+    // Re-recording after eviction works.
+    store.recordFile(
+      path: path,
+      tokens: tokensOf(aContent),
+      minTokens: 3,
+      content: aContent,
+    );
+    expect(entryFiles(), hasLength(1));
+    expect(store.fileCountFor(grams.first), 1);
+  });
+
+  test('ensureLoaded inScope drops out-of-scope entries (memory and disk)', () {
+    // G1/P4: T8 wires the config scope filter through inScope; an
+    // entry outside the current scope must be deleted, not merely
+    // skipped, so a re-entering file re-tokenizes fresh.
+    final pathA = pathIn('a.dart');
+    final pathB = pathIn('b.dart');
+    File(pathA).writeAsStringSync(aContent);
+    File(pathB).writeAsStringSync(bContent);
+    store.ensureLoaded(minTokens: 3);
+    store.recordFile(
+      path: pathA,
+      tokens: tokensOf(aContent),
+      minTokens: 3,
+      content: aContent,
+    );
+    store.recordFile(
+      path: pathB,
+      tokens: tokensOf(bContent),
+      minTokens: 3,
+      content: bContent,
+    );
+    expect(entryFiles(), hasLength(2));
+    // A fresh store loads with a scope that keeps only a.dart.
+    final scoped = DuplicateStore(tempRoot.path);
+    scoped.ensureLoaded(
+      minTokens: 3,
+      inScope: (abs) => p.basename(abs) == 'a.dart',
+    );
+    final gramsA = computeGrams(tokensOf(aContent), 3).toSet();
+    final gramsB = computeGrams(tokensOf(bContent), 3).toSet();
+    final uniqueB = gramsB.where((g) => !gramsA.contains(g)).toSet();
+    expect(uniqueB, isNotEmpty);
+    for (final g in gramsA) {
+      expect(scoped.fileCountFor(g), 1, reason: 'in-scope entry loaded');
+    }
+    for (final g in uniqueB) {
+      expect(scoped.fileCountFor(g), 0, reason: 'out-of-scope entry dropped');
+    }
+    expect(entryFiles(), hasLength(1), reason: 'orphan entry file deleted');
+  });
+
+  test('case-differing paths share one entry on Windows', () {
+    // G1/P4: the canonical key folds case on Windows (the filesystem
+    // is case-insensitive there), so `A.dart` and `a.dart` -- the SAME
+    // file -- map to one entry; eviction by either spelling evicts.
+    final upper = pathIn('A.dart');
+    final lower = pathIn('a.dart');
+    File(upper).writeAsStringSync(aContent);
+    store.ensureLoaded(minTokens: 3);
+    store.recordFile(
+      path: upper,
+      tokens: tokensOf(aContent),
+      minTokens: 3,
+      content: aContent,
+    );
+    if (Platform.isWindows) {
+      // Same file, different spelling: the unchanged-content no-op
+      // check must recognize the existing entry (no second rewrite).
+      store.recordFile(
+        path: lower,
+        tokens: tokensOf(aContent),
+        minTokens: 3,
+        content: aContent,
+      );
+      expect(entryFiles(), hasLength(1), reason: 'one canonical entry');
+      store.evictFile(lower);
+      expect(entryFiles(), isEmpty, reason: 'evict by any spelling');
+      expect(store.fileCountFor(computeGrams(tokensOf(aContent), 3).first), 0);
+    } else {
+      // Case-sensitive filesystem: distinct files, distinct entries.
+      File(lower).writeAsStringSync(aContent);
+      store.recordFile(
+        path: lower,
+        tokens: tokensOf(aContent),
+        minTokens: 3,
+        content: aContent,
+      );
+      expect(entryFiles(), hasLength(2));
+    }
+  });
+
+  test('entry file names are 16-digit lowercase hex', () {
+    // G1/P4: _pathHash emits stableHash(_canonicalKey(path)) truncated
+    // to 63 bits -- always exactly 16 hex digits, zero-padded.
+    final path = pathIn('a.dart');
+    File(path).writeAsStringSync(aContent);
+    store.ensureLoaded(minTokens: 3);
+    store.recordFile(
+      path: path,
+      tokens: tokensOf(aContent),
+      minTokens: 3,
+      content: aContent,
+    );
+    expect(entryFiles(), hasLength(1));
+    expect(
+      p.basename(entryFiles().single.path),
+      matches(RegExp(r'^[0-9a-f]{16}\.json$')),
+    );
   });
 }

@@ -47,25 +47,39 @@ class ClassCohesionRuleTest extends AnalysisRuleTest {
 
   // ---------------------------------------------------------------------
   // LCOM4 (Hitz & Montazeri 1995): the graph's nodes are the declaration's
-  // OWN methods (constructors are not methods); two methods are connected
-  // when they access the SAME instance field of the declaration. LCOM4 =
-  // the number of connected components; a method accessing no instance
-  // field is an isolated node. The gate fires when the component count
-  // EXCEEDS the limit (`class_cohesion`, default 2). 1 = fully cohesive.
+  // OWN instance methods (constructors are not methods; STATIC methods are
+  // excluded — they cannot touch instance fields); two methods are
+  // connected when they access the SAME instance field of the declaration.
+  // LCOM4 = the number of connected components; a method accessing no
+  // instance field is an isolated node. A declaration with no eligible own
+  // instance field is skipped entirely. The gate fires when the component
+  // count EXCEEDS the limit (`class_cohesion`, default 2). 1 = fully
+  // cohesive.
   // ---------------------------------------------------------------------
 
-  // Beta declares no fields: every method is isolated -> 3 components.
-  // Fires at limit 2 (the default), clean at limit 3.
+  // Beta's three methods each touch a DIFFERENT own field: no shared
+  // field, every method isolated -> 3 components. Fires at limit 2 (the
+  // default), clean at limit 3.
 
   void test_three_isolated_methods_fire_at_default_limit() async {
     _useLimit(2);
     final source = '''
 class Beta {
-  void m1() {}
+  int x = 0;
+  int y = 0;
+  int z = 0;
 
-  void m2() {}
+  void m1() {
+    x = 1;
+  }
 
-  void m3() {}
+  void m2() {
+    y = 2;
+  }
+
+  void m3() {
+    z = 3;
+  }
 }
 ''';
     await assertDiagnostics(source, [
@@ -75,6 +89,34 @@ class Beta {
 
   void test_three_isolated_methods_clean_at_limit_3() async {
     _useLimit(3);
+    await assertNoDiagnostics('''
+class Beta {
+  int x = 0;
+  int y = 0;
+  int z = 0;
+
+  void m1() {
+    x = 1;
+  }
+
+  void m2() {
+    y = 2;
+  }
+
+  void m3() {
+    z = 3;
+  }
+}
+''');
+  }
+
+  // Fieldless skip (audit fix): a declaration with no eligible own
+  // instance field gives every method an isolated node, so the old rule
+  // fired on ANY 3+-method fieldless declaration (extensions, stateless
+  // mixins, pure interfaces) with no cohesion signal. Now skipped.
+
+  void test_fieldless_class_like_is_skipped() async {
+    _useLimit(1);
     await assertNoDiagnostics('''
 class Beta {
   void m1() {}
@@ -195,9 +237,11 @@ class Eta {
 
   // Foreign access must NOT connect: `super.tag` (inherited fields belong
   // to the superclass), `b.tag` (receiver is Base, not the measured
-  // declaration) and bare `tag` (resolves to Base's field; the measured
-  // declaration owns no field named tag). All three methods isolated ->
-  // 3 components -> fires at limit 2. Base itself has no methods.
+  // declaration) and bare `tag` (resolves to Base's field accessor — the
+  // owner check rejects it: the field's enclosingElement is Base, not
+  // Delta). Delta's own field `own` keeps the declaration measured; no
+  // method touches it, so all three methods stay isolated -> 3 components
+  // -> fires at limit 2. Base itself has no methods.
 
   void test_foreign_and_super_access_do_not_connect() async {
     _useLimit(2);
@@ -207,6 +251,8 @@ class Base {
 }
 
 class Delta extends Base {
+  int own = 0;
+
   void m1() {
     super.tag = 1;
   }
@@ -258,9 +304,65 @@ class Epsilon {
     ]);
   }
 
+  // Static-method exclusion (audit fix): a static method cannot touch
+  // instance fields, so counting it as a component distorted every class
+  // that declared one (+1 per static). Pi's static `bump` is NOT a node;
+  // m1/m2 share x (connected), m3 isolated -> 2 components -> clean at
+  // limit 2, fires at limit 1.
+
+  void test_static_methods_are_excluded_nodes() async {
+    _useLimit(2);
+    await assertNoDiagnostics('''
+class Pi {
+  static int s = 0;
+  int x = 0;
+
+  static void bump() {
+    s = 1;
+  }
+
+  void m1() {
+    x = 1;
+  }
+
+  void m2() {
+    x = 2;
+  }
+
+  void m3() {}
+}
+''');
+  }
+
+  void test_static_methods_excluded_fire_at_limit_1() async {
+    _useLimit(1);
+    final source = '''
+class Pi {
+  static int s = 0;
+  int x = 0;
+
+  static void bump() {
+    s = 1;
+  }
+
+  void m1() {
+    x = 1;
+  }
+
+  void m2() {
+    x = 2;
+  }
+
+  void m3() {}
+}
+''';
+    await assertDiagnostics(source, [lint(source.indexOf('Pi'), 'Pi'.length)]);
+  }
+
   // Enums are measured like classes. Enum CONSTANTS are not instance
-  // fields, so enum methods access no instance field: 3 isolated methods
-  // -> 3 components -> fires at limit 2.
+  // fields (they never connect methods); the three final instance fields
+  // x, y and z each belong to one method -> 3 components -> fires at
+  // limit 2.
 
   void test_enum_methods_are_isolated() async {
     _useLimit(2);
@@ -269,11 +371,15 @@ enum Zeta {
   a,
   b;
 
-  int m1() => 1;
+  final int x = 0;
+  final int y = 0;
+  final int z = 0;
 
-  int m2() => 2;
+  int m1() => x;
 
-  int m3() => 3;
+  int m2() => y;
+
+  int m3() => z;
 }
 ''';
     await assertDiagnostics(source, [
@@ -301,13 +407,14 @@ mixin Eta {
 ''');
   }
 
-  // An anonymous extension has no name token: the diagnostic points at
-  // the whole node. Extension methods cannot access instance fields
-  // (extensions have none) -> 3 isolated -> fires at limit 2.
+  // Extensions own no instance fields (extension members are static or
+  // operate on the extended type), so an anonymous extension is
+  // fieldless -> skipped by the fieldless-skip fix. The whole-node
+  // anchor branch in the rule stays for robustness.
 
-  void test_anonymous_extension_reports_at_node() async {
-    _useLimit(2);
-    final source = '''
+  void test_anonymous_extension_is_fieldless_skipped() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
 extension on int {
   int a() => 1;
 
@@ -317,10 +424,31 @@ extension on int {
 }
 
 void tail() {}
+''');
+  }
+
+  // Extension types are measured like the other class-like declarations
+  // (master-plan audit row: the registration covers cohesion, coupling
+  // and response-for-class alike). The representation field `id` is an
+  // own instance field: bump and peek share it (connected); away
+  // touches nothing of the declaration -> isolated. 2 components ->
+  // fires at limit 1. (Extension types cannot declare instance
+  // fields, so the members are methods.)
+
+  void test_extension_type_methods_are_measured() async {
+    _useLimit(1);
+    final source = '''
+extension type Counter(int id) {
+  int bump() => id + 1;
+
+  int peek() => id;
+
+  int away() => 0;
+}
 ''';
-    final start = source.indexOf('extension');
-    final end = source.indexOf('}');
-    await assertDiagnostics(source, [lint(start, end + 1 - start)]);
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Counter'), 'Counter'.length),
+    ]);
   }
 
   void test_disabled_gate_is_quiet() async {

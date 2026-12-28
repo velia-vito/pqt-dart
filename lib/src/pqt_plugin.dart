@@ -1,5 +1,6 @@
 import 'package:analysis_server_plugin/plugin.dart';
 import 'package:analysis_server_plugin/registry.dart';
+import 'package:analyzer/analysis_rule/analysis_rule.dart';
 
 import 'rules/argument_count_rule.dart';
 import 'rules/await_in_loop_rule.dart';
@@ -28,25 +29,96 @@ class PqtDartPlugin extends Plugin {
 
   @override
   void register(PluginRegistry registry) {
-    registry.registerWarningRule(ArgumentCountRule());
-    registry.registerWarningRule(AwaitInLoopRule());
-    registry.registerWarningRule(CallNestingRule());
-    registry.registerWarningRule(ClassCohesionRule());
-    registry.registerWarningRule(CognitiveComplexityRule());
-    registry.registerWarningRule(CouplingRule());
-    registry.registerWarningRule(CyclomaticComplexityRule());
-    registry.registerWarningRule(DebtMarkersRule());
-    registry.registerWarningRule(DocCommentRule());
-    registry.registerWarningRule(DuplicationRule());
-    registry.registerWarningRule(FlagArgumentsRule());
-    registry.registerWarningRule(HalsteadVolumeRule());
-    registry.registerWarningRule(MaintainabilityIndexRule());
-    registry.registerWarningRule(NestingRule());
-    registry.registerWarningRule(ResponseForClassRule());
-    registry.registerWarningRule(SlocRule());
-    registry.registerWarningRule(StatementCountRule());
-    registry.registerWarningRule(SwallowedErrorsRule());
-    // Infrastructure, not a gate: surfaces an unusable pqt_dart.yaml.
-    registry.registerWarningRule(ConfigErrorRule());
+    _registerAllRules(registry);
   }
 }
+
+/// Complexity gate keys, in registration order.
+const List<String> _complexityGates = <String>[
+  'argument_count',
+  'cognitive',
+  'coupling',
+  'cyclomatic_complexity',
+  'halstead_volume',
+  'maintainability_index',
+  'statement_count',
+];
+
+/// Structure gate keys, in registration order.
+const List<String> _structureGates = <String>[
+  'call_nesting',
+  'class_cohesion',
+  'duplication',
+  'nesting',
+  'response_for_class',
+  'sloc',
+];
+
+/// Hygiene gate keys, in registration order.
+const List<String> _hygieneGates = <String>[
+  'await_in_loop',
+  'debt_markers',
+  'doc_comment',
+  'flag_arguments',
+  'swallowed_errors',
+];
+
+/// Registers every pqt_dart warning rule and the config-error diagnostic.
+void _registerAllRules(
+  /// The plugin registry that receives the rule registrations.
+  PluginRegistry registry,
+) {
+  for (final gate in _complexityGates) {
+    registry.registerWarningRule(_complexityRule(gate));
+  }
+  for (final gate in _structureGates) {
+    registry.registerWarningRule(_structureRule(gate));
+  }
+  for (final gate in _hygieneGates) {
+    registry.registerWarningRule(_hygieneRule(gate));
+  }
+  // Infrastructure, not a gate: surfaces an unusable pqt_dart.yaml.
+  registry.registerWarningRule(ConfigErrorRule());
+}
+
+/// Builds the complexity gate rule for [gate].
+AbstractAnalysisRule _complexityRule(
+  /// Canonical complexity gate key.
+  String gate,
+) => switch (gate) {
+  'argument_count' => ArgumentCountRule(),
+  'cognitive' => CognitiveComplexityRule(),
+  'coupling' => CouplingRule(),
+  'cyclomatic_complexity' => CyclomaticComplexityRule(),
+  'halstead_volume' => HalsteadVolumeRule(),
+  'maintainability_index' => MaintainabilityIndexRule(),
+  'statement_count' => StatementCountRule(),
+  _ => throw ArgumentError.value(gate, 'gate', 'unknown complexity gate'),
+};
+
+/// Builds the structure gate rule for [gate].
+AbstractAnalysisRule _structureRule(
+  /// Canonical structure gate key.
+  String gate,
+) => switch (gate) {
+  'call_nesting' => CallNestingRule(),
+  'class_cohesion' => ClassCohesionRule(),
+  'duplication' => DuplicationRule(),
+  'nesting' => NestingRule(),
+  'response_for_class' => ResponseForClassRule(),
+  'sloc' => SlocRule(),
+  _ => throw ArgumentError.value(gate, 'gate', 'unknown structure gate'),
+};
+
+/// Builds the hygiene gate rule for [gate].
+AbstractAnalysisRule _hygieneRule(
+  /// Canonical hygiene gate key.
+  String gate,
+) => switch (gate) {
+  'await_in_loop' => AwaitInLoopRule(),
+  'debt_markers' => DebtMarkersRule(),
+  'doc_comment' => DocCommentRule(),
+  'flag_arguments' => FlagArgumentsRule(),
+  'swallowed_errors' => SwallowedErrorsRule(),
+  _ => throw ArgumentError.value(gate, 'gate', 'unknown hygiene gate'),
+};
