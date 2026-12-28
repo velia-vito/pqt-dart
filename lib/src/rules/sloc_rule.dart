@@ -5,6 +5,7 @@ import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
+import '../support/function_metrics.dart';
 import '../support/rule_scaffold.dart';
 
 /// Reports files whose lines-of-code count exceeds the configured limit
@@ -42,7 +43,7 @@ class SlocRule extends PqtGateRule {
     /// The optional config override, or `null` to consult the project's
     /// `pqt_dart.yaml` at analysis time.
     PqtConfig? config,
-  ]) : super('pqt_sloc', 'Lines of code per file.', config);
+  ]) : super(code, 'Lines of code per file.', config);
 
   @override
   DiagnosticCode get diagnosticCode => code;
@@ -100,13 +101,8 @@ class _Visitor extends PqtUnitVisitor {
       // below points BACKWARDS (end == offset), leaving the line range
       // empty or misattributed.
       if (token is CommentToken) continue;
-      if (token.offset < 0 || token.length == 0) continue;
+      if (!recordCodeTokenLines(token, lineInfo, codeLines)) continue;
       anchor ??= token;
-      final startLine = lineInfo.getLocation(token.offset).lineNumber;
-      final endLine = lineInfo.getLocation(token.end - 1).lineNumber;
-      for (var line = startLine; line <= endLine; line++) {
-        codeLines.add(line);
-      }
     }
     if (codeLines.length > limit && anchor != null) {
       rule.reportAtToken(

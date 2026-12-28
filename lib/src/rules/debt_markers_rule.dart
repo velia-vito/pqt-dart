@@ -54,7 +54,7 @@ class DebtMarkersRule extends PqtGateRule {
     /// The optional config override, or `null` to consult the project's
     /// `pqt_dart.yaml` at analysis time.
     PqtConfig? config,
-  ]) : super('pqt_debt_markers', 'Debt markers per file.', config);
+  ]) : super(code, 'Debt markers per file.', config);
 
   @override
   DiagnosticCode get diagnosticCode => code;

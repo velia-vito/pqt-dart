@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
+import 'package:analyzer/source/line_info.dart';
 import 'package:analyzer/source/source_range.dart';
 
 /// Shared per-function metric computations for the pqt_dart gates.
@@ -31,7 +32,7 @@ import 'package:analyzer/source/source_range.dart';
 /// * OPERANDS are identifiers, literals (int, double, hexadecimal,
 ///   string) and the `true`/`false`/`null` keywords.
 /// * OPERATORS are TRUE operators only — the explicit set in
-///   [_operatorTypes]: arithmetic, relational, equality, logical,
+///   [_operatorLexemes]: arithmetic, relational, equality, logical,
 ///   bitwise, shift, assignment and compound-assignment operators, `!`,
 ///   `++`/`--`, `?`, `??`/`??=`, `?.`, `is`/`as`, `[]=` (adjudicated as
 ///   an assignment operator), cascade `..`/`?..` and spread `...`/`...?`.
@@ -52,14 +53,12 @@ double halsteadVolume(AstNode declaration) {
   final operatorLexemes = <String>{};
 
   for (final token in _codeTokenStream(declaration, excluded)) {
-    length += 1;
     if (_isOperand(token)) {
       operandLexemes.add(token.lexeme);
     } else if (_isOperator(token)) {
       operatorLexemes.add(token.lexeme);
     }
-    // Neither operand nor operator (punctuation/delimiter or
-    // non-operator keyword): counts toward N only.
+    length += 1;
   }
 
   // n: distinct operand lexemes + distinct operator lexemes.
@@ -89,21 +88,36 @@ int cyclomaticComplexity(AstNode body) => _CyclomaticCounter().run(body);
 /// `//` inside a string is string content, and a token spanning several
 /// lines contributes every line it covers. Nested named declarations are
 /// excluded like in [halsteadVolume].
+/// Adds every line spanned by [token] into [lines].
+///
+/// Skips synthetic tokens (negative offset) and zero-length tokens (no
+/// `end - 1` position). Returns whether [token] was recorded.
+bool recordCodeTokenLines(
+  /// The token whose covered lines are added.
+  Token token,
+
+  /// Line map for the unit containing [token].
+  LineInfo lineInfo,
+
+  /// Set accumulating 1-based line numbers.
+  Set<int> lines,
+) {
+  if (token.offset < 0 || token.length == 0) return false;
+  final startLine = lineInfo.getLocation(token.offset).lineNumber;
+  final endLine = lineInfo.getLocation(token.end - 1).lineNumber;
+  for (var line = startLine; line <= endLine; line++) {
+    lines.add(line);
+  }
+  return true;
+}
+
 int codeLineCount(AstNode declaration, CompilationUnit unit) {
   final lineInfo = unit.lineInfo;
   final excluded = _nestedDeclarationRanges(declaration);
   final lines = <int>{};
 
   for (final token in _codeTokenStream(declaration, excluded)) {
-    // Synthetic tokens have no source position, and zero-length tokens
-    // have no end-1 position to resolve; getLocation below would throw
-    // or misattribute the line for either.
-    if (token.offset < 0 || token.length == 0) continue;
-    final startLine = lineInfo.getLocation(token.offset).lineNumber;
-    final endLine = lineInfo.getLocation(token.end - 1).lineNumber;
-    for (var line = startLine; line <= endLine; line++) {
-      lines.add(line);
-    }
+    recordCodeTokenLines(token, lineInfo, lines);
   }
   return lines.length;
 }
@@ -190,7 +204,7 @@ bool isInsideAnyRange(
 /// Operands: identifiers, literals, and the true/false/null keywords.
 /// Everything else is an operator, N-only punctuation, or a non-operator
 /// keyword (see [_isOperator] and [halsteadVolume]). Mirrors
-/// [_operatorTypes]: one explicit set, membership lookup, no operator
+/// [_operatorLexemes]: one explicit set, membership lookup, no operator
 /// chain.
 const Set<TokenType> _operandTypes = <TokenType>{
   // Identifiers and literals.
@@ -215,80 +229,82 @@ bool _isOperand(
   Token token,
 ) => _operandTypes.contains(token.type);
 
-/// The token types counted as OPERATORS for halstead volume: true
+/// Token lexemes counted as OPERATORS for halstead volume: true
 /// operators only (the exact definition lives in [halsteadVolume]).
 /// Punctuation/delimiters (`(`, `)`, `[`, `]`, `{`, `}`, `,`, `;`, `:`,
 /// `.`, `@`, `#`), `=>`, `[]` indexing, string-interpolation markers and
 /// non-operator keywords are deliberately absent — they count toward N
 /// only. `[]=` (INDEX_EQ) IS included: it is an assignment operator.
-const Set<TokenType> _operatorTypes = <TokenType>{
+///
+/// Keyed by [TokenType.lexeme] (each operator token has a unique lexeme).
+const Set<String> _operatorLexemes = <String>{
   // Arithmetic and their compound assignments.
-  TokenType.PLUS,
-  TokenType.PLUS_EQ,
-  TokenType.MINUS,
-  TokenType.MINUS_EQ,
-  TokenType.STAR,
-  TokenType.STAR_EQ,
-  TokenType.SLASH,
-  TokenType.SLASH_EQ,
-  TokenType.PERCENT,
-  TokenType.PERCENT_EQ,
-  TokenType.TILDE_SLASH,
-  TokenType.TILDE_SLASH_EQ,
+  '+',
+  '+=',
+  '-',
+  '-=',
+  '*',
+  '*=',
+  '/',
+  '/=',
+  '%',
+  '%=',
+  '~/',
+  '~/=',
   // Relational and equality.
-  TokenType.GT,
-  TokenType.GT_EQ,
-  TokenType.LT,
-  TokenType.LT_EQ,
-  TokenType.EQ_EQ,
-  TokenType.EQ_EQ_EQ,
-  TokenType.BANG_EQ,
-  TokenType.BANG_EQ_EQ,
-  // Logical, bitwise and shift (TILDE is bitwise complement).
-  TokenType.AMPERSAND,
-  TokenType.AMPERSAND_EQ,
-  TokenType.AMPERSAND_AMPERSAND,
-  TokenType.AMPERSAND_AMPERSAND_EQ,
-  TokenType.BAR,
-  TokenType.BAR_EQ,
-  TokenType.BAR_BAR,
-  TokenType.BAR_BAR_EQ,
-  TokenType.CARET,
-  TokenType.CARET_EQ,
-  TokenType.TILDE,
-  TokenType.LT_LT,
-  TokenType.LT_LT_EQ,
-  TokenType.GT_GT,
-  TokenType.GT_GT_EQ,
-  TokenType.GT_GT_GT,
-  TokenType.GT_GT_GT_EQ,
+  '>',
+  '>=',
+  '<',
+  '<=',
+  '==',
+  '===',
+  '!=',
+  '!==',
+  // Logical, bitwise and shift (`~` is bitwise complement).
+  '&',
+  '&=',
+  '&&',
+  '&&=',
+  '|',
+  '|=',
+  '||',
+  '||=',
+  '^',
+  '^=',
+  '~',
+  '<<',
+  '<<=',
+  '>>',
+  '>>=',
+  '>>>',
+  '>>>=',
   // Assignment.
-  TokenType.EQ,
-  TokenType.INDEX_EQ,
+  '=',
+  '[]=',
   // Prefix/postfix and conditional/null-aware operators.
-  TokenType.BANG,
-  TokenType.PLUS_PLUS,
-  TokenType.MINUS_MINUS,
-  TokenType.QUESTION,
-  TokenType.QUESTION_PERIOD,
-  TokenType.QUESTION_QUESTION,
-  TokenType.QUESTION_QUESTION_EQ,
-  // Type-test keywords (Keyword extends TokenType).
-  Keyword.IS,
-  Keyword.AS,
+  '!',
+  '++',
+  '--',
+  '?',
+  '?.',
+  '??',
+  '??=',
+  // Type-test keywords.
+  'is',
+  'as',
   // Cascade and spread.
-  TokenType.PERIOD_PERIOD,
-  TokenType.QUESTION_PERIOD_PERIOD,
-  TokenType.PERIOD_PERIOD_PERIOD,
-  TokenType.PERIOD_PERIOD_PERIOD_QUESTION,
+  '..',
+  '?..',
+  '...',
+  '...?',
 };
 
 /// Whether [token] counts as an OPERATOR for halstead volume: membership
-/// in the explicit [_operatorTypes] set, nothing else.
+/// in the explicit [_operatorLexemes] set, nothing else.
 bool _isOperator(
   /// The token tested for operator membership.
   Token token,
-) => _operatorTypes.contains(token.type);
+) => _operatorLexemes.contains(token.type.lexeme);
 
 /// Counts McCabe cyclomatic complexity over one body's subtree.
 ///

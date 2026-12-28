@@ -3,33 +3,37 @@ import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/error/error.dart';
 import 'package:path/path.dart' as p;
 
 import '../config.dart';
 import '../pqt_config_access.dart';
 
 /// Shared base for the package's gate rules: the optional injected
-/// config, the enable/scope check and the per-file visitor plumbing all
-/// live here in one copy.
+/// config, the diagnostic code, the enable/scope check and the per-file
+/// visitor plumbing all live here in one copy.
 ///
-/// Subclasses pass their diagnostic name and description to the
+/// Subclasses pass their diagnostic code and description to the
 /// constructor, and call [openGateConfig] from their
 /// [AnalysisRule.registerNodeProcessors] override; a `null` return
 /// means the gate is disabled or the file is out of scope -- the rule
 /// stays quiet for this run.
 abstract class PqtGateRule extends AnalysisRule {
+  /// The diagnostic code reported by this rule.
+  final LintCode _code;
+
   /// The optional config override injected by tests; null in
   /// production.
   final PqtConfig? _injectedConfig;
 
-  /// Creates the rule with its diagnostic [name] and human-readable
+  /// Creates the rule with its diagnostic [code] and human-readable
   /// [description].
   ///
   /// When the optional config argument is omitted, the project's
   /// `pqt_dart.yaml` is consulted at analysis time.
   PqtGateRule(
-    /// The rule's diagnostic name.
-    String name,
+    /// The diagnostic code reported by this rule.
+    LintCode code,
 
     /// The rule's human-readable description.
     String description,
@@ -37,8 +41,12 @@ abstract class PqtGateRule extends AnalysisRule {
     /// The optional config override injected by tests; null in
     /// production.
     PqtConfig? config,
-  ) : _injectedConfig = config,
-      super(name: name, description: description);
+  ) : _code = code,
+      _injectedConfig = config,
+      super(name: code.lowerCaseName, description: description);
+
+  @override
+  DiagnosticCode get diagnosticCode => _code;
 
   /// Returns the config governing the [gate], or `null` when the gate
   /// is disabled or the file is out of scope -- the caller stays quiet.
@@ -57,19 +65,46 @@ abstract class PqtGateRule extends AnalysisRule {
   }
 }
 
+/// Shared base for gate rules governed by one integer limit.
+abstract class PqtLimitGateRule extends PqtGateRule {
+  /// The config gate key, without the `pqt_` prefix.
+  final String gate;
+
+  /// Binds this rule to [gate], its diagnostic [code], and [description].
+  PqtLimitGateRule(
+    /// The config gate key.
+    this.gate,
+
+    /// The diagnostic code reported by this rule.
+    LintCode code, {
+
+    /// The diagnostic description.
+    required String description,
+
+    /// Optional injected test config.
+    PqtConfig? config,
+  }) : super(code, description, config);
+
+  /// Returns the configured integer limit for [gate], or `null` when the
+  /// gate is disabled or the file is out of scope.
+  int? openGateLimit(
+    /// The analysis context locating the file being analyzed.
+    RuleContext context,
+  ) => openGateConfig(context, gate)?.limit(gate);
+}
+
 /// Shared per-file visitor plumbing for the gate rules: one copy of
-/// the rule/limit/context triple. Each rule's private `_Visitor`
-/// extends this class and forwards its super-formals through.
+/// the rule/limit/context triple.
 abstract class PqtUnitVisitor extends SimpleAstVisitor<void> {
   /// The rule that reports the violation when the limit is exceeded.
-  AnalysisRule rule;
+  final AnalysisRule rule;
 
   /// The maximum value the gate allows for the measured quantity.
-  int limit;
+  final int limit;
 
   /// The analysis context used to name the analyzed file in the
   /// diagnostic.
-  RuleContext context;
+  final RuleContext context;
 
   /// Binds the rule, the limit and the analysis context.
   PqtUnitVisitor(
@@ -85,12 +120,49 @@ abstract class PqtUnitVisitor extends SimpleAstVisitor<void> {
   );
 }
 
+/// Visits a [CompilationUnit] and forwards it to a callback.
+class PqtUnitCallbackVisitor extends SimpleAstVisitor<void> {
+  /// Callback invoked for each visited compilation unit.
+  final void Function(
+    /// The visited compilation unit.
+    CompilationUnit unit,
+  )
+  _onUnit;
+
+  /// Binds the visitor to [_onUnit].
+  PqtUnitCallbackVisitor(
+    /// Callback invoked for each visited compilation unit.
+    this._onUnit,
+  );
+
+  @override
+  void visitCompilationUnit(
+    /// The visited compilation unit.
+    CompilationUnit node,
+  ) => _onUnit(node);
+}
+
+/// Visits [root] and every descendant [AstNode] in pre-order.
+void walkAstNodes(
+  /// Root node where traversal starts.
+  AstNode root,
+
+  /// Callback invoked for each visited node.
+  void Function(
+    /// The currently visited AST node.
+    AstNode node,
+  )
+  visit,
+) {
+  visit(root);
+  for (final child in root.childEntities.whereType<AstNode>()) {
+    walkAstNodes(child, visit);
+  }
+}
+
 /// The message name for the file being analyzed: the visited unit's
 /// basename (the path [fileInScope] scopes by), or `File` when no path
 /// is available.
-///
-/// Absorbed the identical per-file `_fileNameFor` copies that each
-/// gate rule used to carry.
 String fileNameFor(
   /// The analysis context locating the visited unit.
   RuleContext context,
