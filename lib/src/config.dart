@@ -73,6 +73,8 @@ class PqtConfig {
     'flag_arguments',
     'debt_markers',
     'await_in_loop',
+    'sync_in_async',
+    'unawaited_dependency',
     'swallowed_errors',
     'duplication',
   };
@@ -348,6 +350,10 @@ const Map<String, int> _defaultLimits = <String, int>{
   'flag_arguments': 1,
   'debt_markers': 10,
   'await_in_loop': 0,
+  // Zero-allowed: blocking sync dart:io inside async blocks the event loop.
+  'sync_in_async': 0,
+  // Zero-allowed: unawaited Future in sync code or before dependent state.
+  'unawaited_dependency': 0,
   'swallowed_errors': 0,
 };
 
@@ -356,6 +362,8 @@ const Map<String, int> _defaultLimits = <String, int>{
 /// requires a positive limit.
 const Set<String> _zeroAllowedGates = <String>{
   'await_in_loop',
+  'sync_in_async',
+  'unawaited_dependency',
   'flag_arguments',
   'swallowed_errors',
 };

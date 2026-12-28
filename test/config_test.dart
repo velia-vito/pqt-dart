@@ -18,6 +18,8 @@ void main() {
       expect(c.limit('flag_arguments'), 1);
       expect(c.limit('debt_markers'), 10);
       expect(c.limit('await_in_loop'), 0);
+      expect(c.limit('sync_in_async'), 0);
+      expect(c.limit('unawaited_dependency'), 0);
       expect(c.limit('swallowed_errors'), 0);
       expect(c.limit('call_nesting'), 4);
       expect(c.limit('nesting'), 4);
@@ -70,6 +72,8 @@ void main() {
         'flag_arguments',
         'debt_markers',
         'await_in_loop',
+        'sync_in_async',
+        'unawaited_dependency',
         'swallowed_errors',
         'duplication',
       });

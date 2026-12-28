@@ -22,6 +22,8 @@ import 'rules/response_for_class_rule.dart';
 import 'rules/sloc_rule.dart';
 import 'rules/statement_count_rule.dart';
 import 'rules/swallowed_errors_rule.dart';
+import 'rules/sync_in_async_rule.dart';
+import 'rules/unawaited_dependency_rule.dart';
 
 /// The [Plugin] implementation that registers every pqt_dart gate.
 class PqtDartPlugin extends Plugin {
@@ -59,6 +61,8 @@ const List<String> _structureGates = <String>[
 /// Hygiene gate keys, in registration order.
 const List<String> _hygieneGates = <String>[
   'await_in_loop',
+  'sync_in_async',
+  'unawaited_dependency',
   'debt_markers',
   'doc_comment',
   'flag_arguments',
@@ -119,6 +123,8 @@ AbstractAnalysisRule _hygieneRule(
   String gate,
 ) => switch (gate) {
   'await_in_loop' => AwaitInLoopRule(),
+  'sync_in_async' => SyncInAsyncRule(),
+  'unawaited_dependency' => UnawaitedDependencyRule(),
   'debt_markers' => DebtMarkersRule(),
   'doc_comment' => DocCommentRule(),
   'flag_arguments' => FlagArgumentsRule(),
