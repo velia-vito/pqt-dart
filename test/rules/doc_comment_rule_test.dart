@@ -618,4 +618,37 @@ void main() {
       lint(source.indexOf('this.widget') + 'this.'.length, 'widget'.length),
     ]);
   }
+
+  void test_inline_closure_param_in_private_function_is_clean() async {
+    await assertNoDiagnostics('''
+/// Filters positive values.
+List<int> _positives(
+  /// Input numbers.
+  List<int> values,
+) => values.where((int n) => n > 0).toList();
+
+void main() {
+  _positives([1, -1]);
+}
+''');
+  }
+
+  void test_override_method_param_in_private_class_is_clean() async {
+    await assertNoDiagnostics('''
+class Base {
+  int compute(int input) => input;
+}
+
+/// Private override holder.
+class _Impl extends Base {
+  /// Returns doubled input.
+  @override
+  int compute(int input) => input * 2;
+}
+
+void main() {
+  _Impl().compute(2);
+}
+''');
+  }
 }

@@ -80,14 +80,6 @@ double halsteadVolume(AstNode declaration) {
 /// nothing. Nested named declarations do not contribute; closures do.
 int cyclomaticComplexity(AstNode body) => _CyclomaticCounter().run(body);
 
-/// Lines of code in [declaration]'s span: the number of distinct lines
-/// occupied by CODE tokens ([unit] supplies the line map).
-///
-/// Counting semantics match `pqt_sloc`: blank lines and comment-only lines
-/// are excluded by construction (comments never join the token chain), a
-/// `//` inside a string is string content, and a token spanning several
-/// lines contributes every line it covers. Nested named declarations are
-/// excluded like in [halsteadVolume].
 /// Adds every line spanned by [token] into [lines].
 ///
 /// Skips synthetic tokens (negative offset) and zero-length tokens (no
@@ -111,6 +103,14 @@ bool recordCodeTokenLines(
   return true;
 }
 
+/// Lines of code in [declaration]'s span: the number of distinct lines
+/// occupied by CODE tokens ([unit] supplies the line map).
+///
+/// Counting semantics match `pqt_sloc`: blank lines and comment-only lines
+/// are excluded by construction (comments never join the token chain), a
+/// `//` inside a string is string content, and a token spanning several
+/// lines contributes every line it covers. Nested named declarations are
+/// excluded like in [halsteadVolume].
 int codeLineCount(AstNode declaration, CompilationUnit unit) {
   final lineInfo = unit.lineInfo;
   final excluded = _nestedDeclarationRanges(declaration);
