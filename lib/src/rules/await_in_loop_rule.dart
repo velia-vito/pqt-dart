@@ -8,7 +8,7 @@ import 'function_gate.dart';
 /// configured limit (`await_in_loop.limit`, default 0 — fire on any
 /// occurrence).
 ///
-/// Counting semantics (probe-verified, NOTES.md):
+/// Counting semantics:
 ///
 /// * An `await` counts when the ancestor chain from the await up to the
 ///   measured function hits a LOOP before any function boundary. Loops

@@ -334,4 +334,14 @@ void cfg({int a = 0, int b = 0, int c = 0}) {}
       ),
     ]);
   }
+
+  void test_primary_constructor_is_measured() async {
+    _useLimit(2);
+    final source = '''
+class Point(final int x, final int y, final int z);
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Point'), 'Point'.length),
+    ]);
+  }
 }

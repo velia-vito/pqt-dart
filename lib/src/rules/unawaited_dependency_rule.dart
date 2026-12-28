@@ -57,6 +57,7 @@ void _checkUnawaitedDependency(
 ) {
   final body = shape.body;
   if (body == null) return;
+  if (_isNamedVoidCallback(shape.owner)) return;
   final isAsync = isAsyncBody(body);
   final occurrences = collectNodesInBody(
     body,
@@ -70,6 +71,13 @@ void _checkUnawaitedDependency(
   );
   reportFunctionOccurrences(gate, shape, occurrences);
 }
+
+/// Whether [owner] is a closure passed directly as a named callback argument
+/// (e.g. Flutter's `onPressed: () { Navigator.push(...); }`).
+bool _isNamedVoidCallback(
+  /// Function-like AST node being checked.
+  AstNode owner,
+) => owner is FunctionExpression && owner.parent is NamedArgument;
 
 /// Whether [expr] is an unawaited async call with an ordering hazard.
 bool _isHazard(

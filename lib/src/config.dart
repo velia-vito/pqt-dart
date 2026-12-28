@@ -367,8 +367,8 @@ const Map<String, int> _defaultLimits = <String, int>{
   'response_for_class': 50,
   'flag_arguments': 1,
   'debt_markers': 10,
-  // Zero-allowed: discourage inline suppressions (pqt_only: true by default).
-  'ignore_budget': 0,
+  // Allow a small per-file escape hatch rather than banning every ignore.
+  'ignore_budget': 3,
   // Zero-allowed: flag unnamed non-trivial numeric literals inside functions.
   'magic_numbers': 0,
   'await_in_loop': 0,

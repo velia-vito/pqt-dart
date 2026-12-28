@@ -18,7 +18,7 @@ import '../support/fingerprint.dart';
 /// limit (`duplication.limit_percent`, default 5.0 — the gate fires when
 /// the share EXCEEDS the limit).
 ///
-/// Measurement (PLAN section 2; probe-verified, NOTES.md):
+/// Measurement:
 ///
 /// * The file is tokenized into the analyzer's non-comment, non-EOF token
 ///   chain (comments hang off `precedingComments` and never enter the

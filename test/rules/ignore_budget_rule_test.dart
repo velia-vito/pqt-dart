@@ -24,7 +24,12 @@ class IgnoreBudgetRuleTest extends AnalysisRuleTest {
     Registry.ruleRegistry.registerLintRule(next);
   }
 
-  void test_pqt_ignore_comment_fires_at_default_limit_zero() async {
+  void test_pqt_ignore_comment_fires_at_limit_zero() async {
+    _useConfig('''
+gates:
+  ignore_budget:
+    limit: 0
+''');
     final source = '''
 // ignore: pqt_dart/pqt_nesting
 void f() {}
@@ -32,6 +37,13 @@ void f() {}
     await assertDiagnostics(source, [
       lint(source.indexOf('void'), 'void'.length),
     ]);
+  }
+
+  void test_default_limit_allows_small_escape_hatch() async {
+    await assertNoDiagnostics('''
+// ignore: pqt_dart/pqt_nesting
+void f() {}
+''');
   }
 
   void test_non_pqt_ignore_is_clean_when_pqt_only_true() async {
@@ -67,6 +79,11 @@ void f() {}
   }
 
   void test_ignore_for_file_is_counted() async {
+    _useConfig('''
+gates:
+  ignore_budget:
+    limit: 0
+''');
     final source = '''
 // ignore_for_file: pqt_dart/pqt_nesting
 void f() {}

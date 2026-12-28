@@ -35,6 +35,9 @@ class MagicNumbersRule extends PqtFunctionRule {
          config: config,
          check: _checkMagicNumbers,
        );
+
+  @override
+  bool get measuresEveryExpression => true;
 }
 
 /// Trivial integer values allowed inline without naming.
@@ -84,16 +87,21 @@ bool _isTrivialLiteral(
   return true;
 }
 
-/// Whether [node] sits directly inside a `const` or `final` declaration.
+/// Whether [node] sits inside a `const` or `final` variable initializer
+/// (including constructor/call arguments such as
+/// `final timeout = Duration(seconds: 30);`).
 bool _isConstOrFinalInitializer(
-  /// Numeric literal or its enclosing unary negation.
+  /// Numeric literal node to inspect.
   AstNode node,
 ) {
-  final target = node.parent is PrefixExpression ? node.parent! : node;
-  final decl = target.parent;
-  if (decl is! VariableDeclaration) return false;
-  final list = decl.parent;
-  return list is VariableDeclarationList && (list.isConst || list.isFinal);
+  for (AstNode? cur = node.parent; cur != null; cur = cur.parent) {
+    if (cur is VariableDeclaration) {
+      final list = cur.parent;
+      return list is VariableDeclarationList && (list.isConst || list.isFinal);
+    }
+    if (cur is FunctionBody || cur is Block || cur is Statement) return false;
+  }
+  return false;
 }
 
 /// Whether [ancestor] establishes an exempt constant/declaration context.

@@ -438,8 +438,7 @@ void _scoreLogicalOperator(
 
 /// Scores the labeled-jump family of [node].
 ///
-/// PLAN.md:133-134 DECISION: count labeled break/continue +1
-/// (align with cognitive), document.
+/// Labeled break/continue count +1 (matching cognitive complexity).
 void _scoreLabeledJump(
   /// The AST node tested against the labeled-jump family.
   AstNode node,

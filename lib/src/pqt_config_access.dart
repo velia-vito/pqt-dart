@@ -37,7 +37,7 @@ PqtConfig pqtConfigFor(RuleContext context, {ConfigStore? store}) =>
     pqtConfigResultFor(context, store: store).config;
 
 /// Whether the library behind [context] is in the scope selected by the
-/// config's `paths`/`exclude` patterns (DECISION 2026-12-15, NOTES.md).
+/// config's `paths`/`exclude` patterns.
 ///
 /// Scope is decided by the library's DEFINING file ([RuleContext.
 /// definingUnit] — non-null while node processors are being registered):

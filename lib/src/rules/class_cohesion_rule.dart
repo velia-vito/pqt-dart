@@ -71,7 +71,7 @@ Set<String> _ownInstanceFields(
 }
 
 /// Counts connected components (true LCOM4) of [methods] joined by shared
-/// [ownFields] accesses OR direct method-to-method calls within [own].
+/// [ownFields] accesses OR direct method/getter/setter calls within [own].
 int _countComponents(
   /// Instance methods of the declaration.
   List<MethodDeclaration> methods,
@@ -83,10 +83,10 @@ int _countComponents(
   Set<String> ownFields,
 ) {
   final byField = <String, List<int>>{};
-  final methodIndex = <MethodElement, int>{};
+  final memberIndex = <ExecutableElement, int>{};
   for (var i = 0; i < methods.length; i++) {
     final el = methods[i].declaredFragment?.element;
-    if (el is MethodElement) methodIndex[el] = i;
+    if (el != null) memberIndex[el] = i;
     for (final name in _accessedFields(methods[i], own, ownFields)) {
       byField.putIfAbsent(name, () => <int>[]).add(i);
     }
@@ -104,12 +104,12 @@ int _countComponents(
     }
   }
   for (var i = 0; i < methods.length; i++) {
-    _linkMethodCalls(methods[i], i, methodIndex, parent);
+    _linkMethodCalls(methods[i], i, memberIndex, parent);
   }
   return <int>{for (var i = 0; i < parent.length; i++) _find(parent, i)}.length;
 }
 
-/// Unions [callerIndex] with every own instance method invoked in [method].
+/// Unions [callerIndex] with every own instance member invoked in [method].
 void _linkMethodCalls(
   /// Method whose subtree is scanned for intra-class calls.
   MethodDeclaration method,
@@ -117,18 +117,18 @@ void _linkMethodCalls(
   /// Index of [method] in the union-find array.
   int callerIndex,
 
-  /// Lookup from own [MethodElement] to union-find index.
-  Map<MethodElement, int> methodIndex,
+  /// Lookup from own [ExecutableElement] (methods/getters/setters) to index.
+  Map<ExecutableElement, int> memberIndex,
 
   /// Union-find parent array.
   List<int> parent,
 ) {
-  /// Walks [node] uniting [callerIndex] with any called own method.
+  /// Walks [node] uniting [callerIndex] with any called own member.
   void walk(
     /// Current AST node being inspected.
     AstNode node,
   ) {
-    _linkNodeCall(node, callerIndex, methodIndex, parent);
+    _linkNodeCall(node, callerIndex, memberIndex, parent);
     if (node != method && isClassLikeDeclaration(node)) return;
     for (final child in node.childEntities.whereType<AstNode>()) {
       walk(child);
@@ -138,16 +138,16 @@ void _linkMethodCalls(
   walk(method);
 }
 
-/// Unions [callerIndex] with [node]'s target if it is an own instance method.
+/// Unions [callerIndex] with [node]'s target if it is an own instance member.
 void _linkNodeCall(
-  /// Candidate AST node (method invocation or tear-off identifier).
+  /// Candidate AST node (method invocation or getter/tear-off identifier).
   AstNode node,
 
   /// Index of the calling method.
   int callerIndex,
 
-  /// Lookup from own [MethodElement] to union-find index.
-  Map<MethodElement, int> methodIndex,
+  /// Lookup from own [ExecutableElement] to union-find index.
+  Map<ExecutableElement, int> memberIndex,
 
   /// Union-find parent array.
   List<int> parent,
@@ -157,8 +157,8 @@ void _linkNodeCall(
     SimpleIdentifier() => node.element,
     _ => null,
   };
-  if (target is! MethodElement) return;
-  final calleeIndex = methodIndex[target];
+  if (target is! ExecutableElement) return;
+  final calleeIndex = memberIndex[target];
   if (calleeIndex != null) _union(parent, callerIndex, calleeIndex);
 }
 

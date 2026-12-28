@@ -328,4 +328,14 @@ void bad({bool a = false, bool b = false}) {}
       ),
     ]);
   }
+
+  void test_primary_constructor_is_measured() async {
+    _useLimit(1);
+    final source = '''
+class Flags(final bool a, final bool b);
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Flags'), 'Flags'.length),
+    ]);
+  }
 }

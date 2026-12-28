@@ -509,4 +509,17 @@ class Caller {
 }
 ''');
   }
+
+  void test_getter_call_edge_connects_components_lcom4() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Box {
+  int _x = 0;
+
+  bool get isZero => _x == 0;
+
+  int value() => isZero ? 0 : 1;
+}
+''');
+  }
 }

@@ -9,8 +9,7 @@ import 'function_gate.dart';
 /// the configured limit (`swallowed_errors.limit`, default 0 — fire on
 /// any occurrence).
 ///
-/// A catch clause SWALLOWS the exception when (probe-verified semantics,
-/// NOTES.md):
+/// A catch clause SWALLOWS the exception when:
 ///
 /// * its body is empty or comment-only — comments are not statements, so
 ///   an empty statement list covers both forms, OR

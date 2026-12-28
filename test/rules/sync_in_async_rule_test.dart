@@ -14,42 +14,51 @@ class SyncInAsyncRuleTest extends AnalysisRuleTest {
   void setUp() {
     rule = SyncInAsyncRule();
     super.setUp();
+    // Extend mock dart:io with heavy blocking calls absent from mock_sdk.
+    final ioFile = getFile('${sdkRoot.path}/lib/io/io.dart');
+    final original = ioFile.readAsStringSync();
+    ioFile.writeAsStringSync(
+      original.replaceFirst(
+        'DateTime lastModifiedSync();',
+        'DateTime lastModifiedSync();\n  String readAsStringSync();',
+      ),
+    );
   }
 
-  void test_sync_io_inside_async_fires() async {
+  void test_heavy_sync_io_inside_async_fires() async {
     final source = '''
 import 'dart:io';
 
-Future<bool> check(File f) async {
-  return f.existsSync();
-}
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('f.existsSync()'), 'f.existsSync()'.length),
-    ]);
-  }
-
-  void test_static_sync_io_inside_async_fires() async {
-    final source = '''
-import 'dart:io';
-
-Future<bool> check() async {
-  return FileSystemEntity.isFileSync('a.txt');
+Future<String> read(File f) async {
+  return f.readAsStringSync();
 }
 ''';
     await assertDiagnostics(source, [
       lint(
-        source.indexOf("FileSystemEntity.isFileSync('a.txt')"),
-        "FileSystemEntity.isFileSync('a.txt')".length,
+        source.indexOf('f.readAsStringSync()'),
+        'f.readAsStringSync()'.length,
       ),
     ]);
+  }
+
+  void test_fast_metadata_sync_calls_are_clean() async {
+    await assertNoDiagnostics('''
+import 'dart:io';
+
+Future<bool> check(File f) async {
+  final a = f.existsSync();
+  final b = FileSystemEntity.isFileSync('a.txt');
+  final c = f.statSync();
+  return a && b && c != f.statSync();
+}
+''');
   }
 
   void test_sync_io_inside_sync_function_is_clean() async {
     await assertNoDiagnostics('''
 import 'dart:io';
 
-bool check(File f) => f.existsSync();
+String read(File f) => f.readAsStringSync();
 ''');
   }
 
@@ -67,12 +76,15 @@ Future<String> load(Cache c) async => c.getSync();
     final source = '''
 import 'dart:io';
 
-Stream<bool> watch(File f) async* {
-  yield f.existsSync();
+Stream<String> watch(File f) async* {
+  yield f.readAsStringSync();
 }
 ''';
     await assertDiagnostics(source, [
-      lint(source.indexOf('f.existsSync()'), 'f.existsSync()'.length),
+      lint(
+        source.indexOf('f.readAsStringSync()'),
+        'f.readAsStringSync()'.length,
+      ),
     ]);
   }
 
@@ -84,12 +96,15 @@ void schedule(void Function() cb) => cb();
 
 void outer(File f) {
   schedule(() async {
-    f.existsSync();
+    f.readAsStringSync();
   });
 }
 ''';
     await assertDiagnostics(source, [
-      lint(source.indexOf('f.existsSync()'), 'f.existsSync()'.length),
+      lint(
+        source.indexOf('f.readAsStringSync()'),
+        'f.readAsStringSync()'.length,
+      ),
     ]);
   }
 }

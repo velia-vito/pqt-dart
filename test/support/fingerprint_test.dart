@@ -164,6 +164,15 @@ void f() {
       );
       final enumStart = enumVals.indexWhere((t) => t.lexeme == 'v0');
       expect(isRepetitiveWindow(enumVals, enumStart, 50), isTrue);
+
+      final alternating = tokensOf(
+        List.generate(
+          8,
+          (i) => 'final String a$i;\nfinal String? b$i;',
+        ).join('\n'),
+      );
+      expect(isRepetitiveWindow(alternating, 0, 50), isTrue);
+      expect(nonRepetitiveGrams(alternating, 50), isEmpty);
     });
   });
 }

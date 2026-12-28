@@ -64,7 +64,7 @@ which are fatal by default).
 | `pqt_response_for_class` | distinct methods a declaration responds to (own + called) | ≤ 50 |
 | `pqt_flag_arguments` | boolean-typed parameters per function (`@override` members exempt) | ≤ 1 |
 | `pqt_debt_markers` | debt-marker comments per file (TODO/FIXME/HACK/XXX, case-sensitive, word-boundary) | ≤ 10 |
-| `pqt_ignore_budget` | inline `// ignore:` directives per file (`pqt_only: true` by default) | ≤ 0 |
+| `pqt_ignore_budget` | inline `// ignore:` directives per file (`pqt_only: true` by default) | ≤ 3 |
 | `pqt_magic_numbers` | unnamed non-trivial numeric literals per function | ≤ 0 |
 | `pqt_await_in_loop` | awaits inside loops per function (loop headers excluded) | ≤ 0 (any) |
 | `pqt_sync_in_async` | blocking sync `dart:io` calls inside `async` functions | ≤ 0 (any) |
@@ -481,12 +481,13 @@ calibration is empirical: the worst observed real-world file density is
 headroom over the worst observed file while still alarming when markers
 accumulate past every real-world sample.
 
-### `pqt_ignore_budget` — default 0 (zero allowed)
+### `pqt_ignore_budget` — default 3
 
 Counts inline `// ignore:` and `// ignore_for_file:` comment directives per
 file (doc comments and string literals are never counted). When `pqt_only`
 is `true` (default), counts only suppressions targeting `pqt_dart/` or
-`pqt_*` codes.
+`pqt_*` codes. The default of 3 preserves a small per-file escape hatch;
+set `limit: 0` to forbid suppressions entirely.
 
 Options: `enabled`, `limit`, `pqt_only` (bool, default `true`).
 
@@ -494,16 +495,18 @@ Options: `enabled`, `limit`, `pqt_only` (bool, default `true`).
 gates:
   ignore_budget:
     enabled: true
-    limit: 0
+    limit: 3
     pqt_only: true
 ```
 
 ### `pqt_magic_numbers` — default 0 (zero allowed)
 
 Flags unnamed non-trivial numeric literals (`IntegerLiteral`/`DoubleLiteral`)
-inside function bodies. Exempts trivial constants (`-1`, `0`, `1`, `2`,
-`-1.0`, `0.0`, `1.0`), `const`/`final` variable initializers, `const`
-constructors/literals, annotations, enum constants, and parameter defaults.
+inside function bodies and closures. Exempts trivial constants (`-1`, `0`,
+`1`, `2`, `-1.0`, `0.0`, `1.0`), `const`/`final` variable initializers
+(including constructor calls like `final timeout = Duration(seconds: 30);`),
+`const` constructors/literals, annotations, enum constants, and parameter
+defaults.
 
 Options: `enabled`, `limit`.
 
@@ -540,9 +543,12 @@ look" — and `limit: 0` is legal at this gate.
 
 ### `pqt_sync_in_async` — default 0 (zero allowed)
 
-Flags blocking synchronous `dart:io` calls (`*Sync` methods and `sleep`,
-matched by resolved `dart:io` library URI) inside `async` or `async*`
-function bodies.
+Flags heavy blocking synchronous `dart:io` calls (`*Sync` data/mutation
+methods and `sleep`, matched by resolved `dart:io` library URI) inside
+`async` or `async*` function bodies. Cheap metadata calls recommended by
+Dart's `avoid_slow_async_io` lint (`existsSync`, `statSync`, `typeSync`,
+`isFileSync`, `isDirectorySync`, `isLinkSync`, `lastModifiedSync`,
+`lastAccessedSync`, `lengthSync`) are exempt.
 
 Options: `enabled`, `limit`.
 
@@ -711,7 +717,7 @@ set, `public_member_api_docs` is opt-in.)
 
 This repository analyzes itself: `analysis_options.yaml` wires the plugin
 with `paths: [lib]` and product defaults, so every gate runs on the
-plugin's own source at product strictness. `lib/` passes all 18 gates
+plugin's own source at product strictness. `lib/` passes all 23 gates
 with 0 findings and 0 `// ignore:` suppressions.
 
 Run the full local gate suite (matching CI: format, single-target

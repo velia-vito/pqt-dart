@@ -539,9 +539,46 @@ void main() {
     final grams = computeGrams(tokensOf(aContent), 3).toSet();
     expect(store.fileCountFor(grams.first), 1);
     File(pathA).deleteSync();
-    store.ensureLoaded(minTokens: 3, inScope: (_) => true);
+    store.ensureLoaded(minTokens: 3, inScope: (_) => true, forcePrune: true);
     expect(store.fileCountFor(grams.first), 0);
     expect(entryFiles(), isEmpty);
+  });
+
+  test('ensureLoaded skips nested packages during discovery', () {
+    final top = pathIn('lib/a.dart');
+    File(top)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(aContent);
+    final nestedPkg = Directory(p.join(tempRoot.path, 'subpkg'))..createSync();
+    File(p.join(nestedPkg.path, 'pubspec.yaml')).writeAsStringSync('name: sub');
+    final nestedFile = File(p.join(nestedPkg.path, 'lib', 'b.dart'))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(bContent);
+    final cold = DuplicateStore(tempRoot.path);
+    cold.ensureLoaded(minTokens: 3, inScope: (_) => true);
+    expect(entryFiles(), hasLength(1));
+    final aGrams = computeGrams(tokensOf(aContent), 3).toSet();
+    final uniqueBGrams = computeGrams(
+      tokensOf(bContent),
+      3,
+    ).toSet().difference(aGrams);
+    expect(uniqueBGrams, isNotEmpty);
+    for (final g in uniqueBGrams) {
+      expect(cold.fileCountFor(g), 0, reason: nestedFile.path);
+    }
+  });
+
+  test('ensureLoaded respects analyzer exclude patterns', () {
+    File(p.join(tempRoot.path, 'analysis_options.yaml')).writeAsStringSync('''
+analyzer:
+  exclude:
+    - '**/*.g.dart'
+''');
+    File(pathIn('a.dart')).writeAsStringSync(aContent);
+    File(pathIn('b.g.dart')).writeAsStringSync(bContent);
+    final cold = DuplicateStore(tempRoot.path);
+    cold.ensureLoaded(minTokens: 3, inScope: (_) => true);
+    expect(entryFiles(), hasLength(1));
   });
 
   test('rescanning a modified file persists the updated entry to disk', () {

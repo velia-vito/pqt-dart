@@ -4,8 +4,23 @@ import 'package:analyzer/dart/element/element.dart';
 /// Whether [body] is marked `async` or `async*`.
 bool isAsyncBody(AstNode? body) => body is FunctionBody && body.isAsynchronous;
 
-/// Whether [node] is a blocking synchronous `dart:io` call (`*Sync` method
-/// or `sleep`), matched via resolved element library URI.
+/// Cheap `dart:io` metadata calls explicitly favored over async versions
+/// by the official `avoid_slow_async_io` lint.
+const Set<String> _fastSyncMetadataCalls = <String>{
+  'existsSync',
+  'statSync',
+  'typeSync',
+  'isDirectorySync',
+  'isFileSync',
+  'isLinkSync',
+  'lastModifiedSync',
+  'lastAccessedSync',
+  'lengthSync',
+};
+
+/// Whether [node] is a heavy blocking synchronous `dart:io` call (`*Sync`
+/// data/mutation method or `sleep`), matched via resolved element library
+/// URI. Cheap metadata calls recommended by `avoid_slow_async_io` are exempt.
 bool isSyncIoCall(AstNode node) {
   if (node is! MethodInvocation) return false;
   final element = node.methodName.element;
@@ -13,7 +28,7 @@ bool isSyncIoCall(AstNode node) {
   final uri = element.library?.uri.toString();
   if (uri != 'dart:io') return false;
   final name = element.name;
-  if (name == null) return false;
+  if (name == null || _fastSyncMetadataCalls.contains(name)) return false;
   return name == 'sleep' || name.endsWith('Sync');
 }
 
@@ -85,8 +100,8 @@ bool awaitsVariable(Statement stmt, LocalVariableElement variable) {
   return awaited;
 }
 
-/// Whether [expr] references [variable] (directly or inside a `Future.wait`
-/// / `Future.any` argument list).
+/// Whether [expr] references [variable] (directly, inside a `Future.wait`
+/// / `Future.any` argument list, or inside a Dart 3 record `.wait`).
 bool _expressionReferencesVariable(
   /// Expression being awaited.
   Expression expr,
@@ -100,6 +115,26 @@ bool _expressionReferencesVariable(
   }
   if (expr is MethodInvocation && _isFutureCombinator(expr)) {
     return _combinatorReferencesVariable(expr, variable);
+  }
+  if (expr is PropertyAccess && expr.propertyName.name == 'wait') {
+    return _recordWaitReferencesVariable(expr.target, variable);
+  }
+  return false;
+}
+
+/// Whether a record `.wait` target (`(a, b).wait`) includes [variable].
+bool _recordWaitReferencesVariable(
+  /// Target expression before `.wait`.
+  Expression? target,
+
+  /// Local `Future` variable element to match.
+  LocalVariableElement variable,
+) {
+  if (target is! RecordLiteral) return false;
+  for (final field in target.fields) {
+    if (_expressionReferencesVariable(field.fieldExpression, variable)) {
+      return true;
+    }
   }
   return false;
 }
@@ -167,25 +202,34 @@ List<Statement> followingStatements(Expression expr) {
   return statementsAfter(stmt);
 }
 
-/// Collects resolved state/target elements (local variables, parameters,
-/// fields, property accessors, and method-call receivers) touched by [node].
-Set<Element> referencedStateElements(AstNode node) {
-  final out = <Element>{};
+/// Collects receiver-qualified state keys touched by [node] so `a.id` and
+/// `b.id` do not falsely collide as the same state.
+Set<Object> referencedStateKeys(AstNode node) {
+  final out = <Object>{};
 
-  /// Recursively records state-element identifiers inside [current].
+  /// Recursively records state keys inside [current].
   void walk(
     /// Current AST node being inspected.
     AstNode current,
   ) {
+    if (current is PrefixedIdentifier) {
+      _recordQualifiedKey(
+        current.prefix.element,
+        current.identifier.element,
+        out,
+      );
+      return;
+    }
+    if (current is PropertyAccess) {
+      final target = current.target;
+      final receiver = target is SimpleIdentifier ? target.element : null;
+      _recordQualifiedKey(receiver, current.propertyName.element, out);
+      if (target != null) walk(target);
+      return;
+    }
     if (current is SimpleIdentifier) {
       final el = current.element;
-      if (el is LocalVariableElement ||
-          el is FormalParameterElement ||
-          el is FieldElement ||
-          el is PropertyAccessorElement ||
-          el is TopLevelVariableElement) {
-        out.add(el!);
-      }
+      if (_isStateElement(el)) out.add(el!);
     }
     for (final child in current.childEntities.whereType<AstNode>()) {
       walk(child);
@@ -196,23 +240,70 @@ Set<Element> referencedStateElements(AstNode node) {
   return out;
 }
 
+/// Records a receiver-qualified `(receiver, member)` key when applicable.
+void _recordQualifiedKey(
+  /// Resolved receiver element, or null when complex.
+  Element? receiver,
+
+  /// Resolved member element.
+  Element? member,
+
+  /// Output key set.
+  Set<Object> out,
+) {
+  if (receiver != null && _isStateElement(receiver)) out.add(receiver);
+  if (member != null && _isStateElement(member)) {
+    out.add(receiver == null ? member : (receiver, member));
+  }
+}
+
+/// Whether [el] represents mutable or readable program state.
+bool _isStateElement(
+  /// Candidate resolved element.
+  Element? el,
+) =>
+    el is LocalVariableElement ||
+    el is FormalParameterElement ||
+    el is FieldElement ||
+    el is PropertyAccessorElement ||
+    el is TopLevelVariableElement;
+
+/// Whether [stmt] is launching a parallel `Future` variable (`final p =
+/// api.getPosts(id);`) rather than synchronously consuming an earlier result.
+bool _isParallelFutureLaunch(
+  /// Following statement under inspection.
+  Statement stmt,
+
+  /// Earlier assigned `Future` variable being waited on, or null.
+  LocalVariableElement? awaitedVar,
+) {
+  if (awaitedVar == null || stmt is! VariableDeclarationStatement) return false;
+  for (final decl in stmt.variables.variables) {
+    final init = decl.initializer;
+    if (init == null || !isFutureTypedExpression(init)) return false;
+    if (referencedStateKeys(init).contains(awaitedVar)) return false;
+  }
+  return true;
+}
+
 /// Whether any statement in [following] (before [awaitedVar] is awaited,
-/// if supplied) touches an element already referenced by [call].
+/// if supplied) touches state referenced by [call].
 bool hasDependentStatementAfter(
   Expression call,
   List<Statement> following, {
   LocalVariableElement? awaitedVar,
 }) {
   if (following.isEmpty) return false;
-  final targets = referencedStateElements(call);
+  final targets = referencedStateKeys(call);
   if (targets.isEmpty) return false;
   for (final stmt in following) {
     if (awaitedVar != null && awaitsVariable(stmt, awaitedVar)) {
       return false;
     }
-    final touched = referencedStateElements(stmt);
-    for (final el in touched) {
-      if (targets.contains(el)) return true;
+    if (_isParallelFutureLaunch(stmt, awaitedVar)) continue;
+    final touched = referencedStateKeys(stmt);
+    for (final key in touched) {
+      if (targets.contains(key)) return true;
     }
   }
   return false;

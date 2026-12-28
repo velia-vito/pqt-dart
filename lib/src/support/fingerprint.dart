@@ -75,12 +75,11 @@ int stableHash(String input) {
 ///
 /// The analyzer's token chain (`.next`) skips comments (they hang off
 /// `precedingComments`); the walk still guards against CommentToken and
-/// synthetic tokens (debt_markers precedent, NOTES.md). EOF is excluded:
-/// its empty lexeme would otherwise act as a constant token matching
-/// across every file. Directive ranges drop out too: import/export lines
-/// are scope plumbing, not code shape — two files whose bodies are
-/// identical but whose imports differ must fingerprint identically
-/// (G1/P2), and a directive-only file must carry no grams at all.
+/// synthetic tokens. EOF is excluded: its empty lexeme would otherwise act
+/// as a constant token matching across every file. Directive ranges drop
+/// out too: import/export lines are scope plumbing, not code shape — two
+/// files whose bodies are identical but whose imports differ must
+/// fingerprint identically, and a directive-only file must carry no grams.
 List<SourceToken> extractTokens(CompilationUnit unit) {
   final tokens = <SourceToken>[];
   // Source spans of every directive in this unit. They are disjoint
@@ -93,8 +92,8 @@ List<SourceToken> extractTokens(CompilationUnit unit) {
   for (Token? token = unit.beginToken; token != null; token = token.next) {
     if (token.type == TokenType.EOF) break;
     // Comments hang off `precedingComments` (the walk still guards
-    // against them, debt_markers precedent), and synthetic tokens have
-    // no source position (NOTES.md) — one merged skip for both.
+    // against them), and synthetic tokens have no source position — one
+    // merged skip for both.
     if (token is CommentToken || token.offset < 0) continue;
     if (isInsideAnyRange(token, directiveRanges)) continue;
     tokens.add(
@@ -152,8 +151,9 @@ String _normalizedLexeme(
 ) => token.isIdentifier ? _identifierPlaceholder : token.lexeme;
 
 /// Maximum repeating cycle length treated as a uniform boilerplate window
-/// (e.g. `enumValue,` = 2, `final String x;` = 4, `required this.x,` = 5).
-const int _maxRepetitivePeriod = 8;
+/// (e.g. `enumValue,` = 2, `final String x;` = 4, `required this.x,` = 5,
+/// alternating `final String a; final String? b;` = 9).
+const int _maxRepetitivePeriod = 12;
 
 /// Minimum number of full cycle repetitions required to classify a window
 /// as uniform boilerplate rather than a genuine duplicated block.

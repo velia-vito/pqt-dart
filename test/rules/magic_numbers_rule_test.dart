@@ -57,4 +57,27 @@ int f([int limit = 50]) {
 }
 ''');
   }
+
+  void test_final_constructor_call_initializer_is_clean() async {
+    await assertNoDiagnostics('''
+Duration timeout() {
+  final d = Duration(seconds: 30);
+  return d;
+}
+''');
+  }
+
+  void test_magic_number_inside_closure_fires() async {
+    final source = '''
+void run(void Function() cb) => cb();
+
+int f(int x) {
+  run(() {
+    x * 42;
+  });
+  return x;
+}
+''';
+    await assertDiagnostics(source, [lint(source.indexOf('42'), '42'.length)]);
+  }
 }
