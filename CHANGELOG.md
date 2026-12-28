@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc] - 2026-12-29
+
 ### Added
 
 - Analyzer plugin (`pqt_dart`) implementing 18 quality gates
@@ -42,4 +44,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `example/dirty/lib/dirty.dart` so the integration fixture again verifies
   line-level suppression (10 expected warnings).
 
-[Unreleased]: https://github.com/velia-vito/pqt-dart/commits/main
+[Unreleased]: https://github.com/velia-vito/pqt-dart/compare/v1.0-rc...HEAD
+[1.0.0-rc]: https://github.com/velia-vito/pqt-dart/releases/tag/v1.0-rc

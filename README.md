@@ -15,7 +15,7 @@ Add a top-level `plugins:` section to the analyzed project's
 
 ```yaml
 plugins:
-  pqt_dart: ^0.1.0        # from pub.dev, once published
+  pqt_dart: ^1.0.0-rc     # from pub.dev, once published
 ```
 
 For a local checkout (development):
