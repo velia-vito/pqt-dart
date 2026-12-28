@@ -42,9 +42,8 @@ class ConfigErrorRule extends AnalysisRule {
   /// process-wide store when reporting.
   final ConfigStore? _store;
 
-  /// The unit path that holds this run's report slot (T8-B3 latch),
-  /// or `null` while no unit has reported.
-  String? _reportedUnit;
+  /// Run-level latch ensuring the config error is reported once per run.
+  final _ReportSlot _slot = _ReportSlot();
 
   /// Creates the rule.
   ///
@@ -62,29 +61,31 @@ class ConfigErrorRule extends AnalysisRule {
   @override
   DiagnosticCode get diagnosticCode => code;
 
-  /// Claims this run's report slot for [unitPath] (T8-B3 latch).
-  ///
-  /// The first unit to carry the error claims the slot and reports;
-  /// every OTHER unit of the run is then suppressed -- that is the
-  /// once-per-run behaviour. A re-analysis of the CLAIMING unit
-  /// re-claims and re-reports: the analysis driver may resolve one
-  /// unit more than once per run (probe evidence, T8-B3), and a
-  /// same-unit suppression would drop the warning entirely.
-  bool _claimReportSlot(
+  @override
+  void registerNodeProcessors(
+    RuleVisitorRegistry registry,
+    RuleContext context,
+  ) {
+    registry.addCompilationUnit(this, _Visitor(this, context, _store, _slot));
+  }
+}
+
+/// Run-level latch tracking which unit holds this run's report slot
+/// (T8-B3): the first unit carrying the error claims the slot and
+/// reports; every other unit stays quiet, while a re-analysis of the
+/// claiming unit re-reports.
+class _ReportSlot {
+  /// The unit path that holds this run's report slot, or `null`.
+  String? _reportedUnit;
+
+  /// Claims this run's report slot for [unitPath].
+  bool claim(
     /// The path of the unit claiming this run's report slot.
     String unitPath,
   ) {
     if (_reportedUnit != null && _reportedUnit != unitPath) return false;
     _reportedUnit = unitPath;
     return true;
-  }
-
-  @override
-  void registerNodeProcessors(
-    RuleVisitorRegistry registry,
-    RuleContext context,
-  ) {
-    registry.addCompilationUnit(this, _Visitor(this, context, _store));
   }
 }
 
@@ -104,6 +105,9 @@ class _Visitor extends SimpleAstVisitor<void> {
   /// process-wide store when reporting (tests only).
   final ConfigStore? _store;
 
+  /// The run-level report latch shared across units.
+  final _ReportSlot _slot;
+
   /// Creates the visitor for one file's analysis.
   _Visitor(
     /// The rule instance whose diagnostics are reported.
@@ -115,6 +119,9 @@ class _Visitor extends SimpleAstVisitor<void> {
     /// The injected config store override, or null to fall back to the
     /// process-wide store when reporting (tests only).
     this._store,
+
+    /// The run-level report latch shared across units.
+    this._slot,
   );
 
   /// Gates this file: if the config carries an error AND this unit holds
@@ -133,7 +140,7 @@ class _Visitor extends SimpleAstVisitor<void> {
     // the report slot; every other unit stays quiet, while a re-analysis
     // of the claiming unit re-reports. The anchor stays the reporting
     // unit's first code token.
-    if (!rule._claimReportSlot(_context.definingUnit.file.path)) return;
+    if (!_slot.claim(_context.definingUnit.file.path)) return;
     // Report at the first code token (shared scaffold walk; its guards
     // skip comments and synthetic tokens); a file without code reports
     // at 0.

@@ -104,20 +104,17 @@ class DuplicationRule extends AnalysisRule {
     }
     final store = _store ?? _storeFor(context);
     final rootPath = context.package?.root.path;
-    registry.addCompilationUnit(
-      this,
-      _Visitor(
-        this,
-        config.duplicationLimitPercent,
-        config.duplicationMinTokens,
-        store,
-        context,
-        // Scope predicate for the store load (T8 wiring): entries
-        // outside the project's current paths/exclude scope are dropped
-        // on load; the default (empty) config keeps every file.
-        (filePath) => isFileInScopePaths(filePath, rootPath, config),
-      ),
+    final scan = _Scan(
+      rule: this,
+      config: config,
+      store: store,
+      context: context,
+      inScope: (
+        /// Absolute file path tested against configured scope paths.
+        String filePath,
+      ) => isFileInScopePaths(filePath, rootPath, config),
     );
+    registry.addCompilationUnit(this, _Visitor(scan));
   }
 
   /// The process-wide store for the analyzed package root, or null when
@@ -132,158 +129,247 @@ class DuplicationRule extends AnalysisRule {
   }
 }
 
-/// Hashes every [minTokens]-token window of a file and reports the file's
-/// duplicated-token share once it exceeds the configured limit.
-class _Visitor extends SimpleAstVisitor<void> {
-  /// The rule instance whose diagnostics are reported.
+/// Bundles configuration and context for one duplication scan.
+class _Scan {
+  /// The reporting rule instance.
   final DuplicationRule rule;
 
-  /// The configured limit; the gate fires when the share EXCEEDS it.
-  final num limitPercent;
+  /// The active gate configuration supplying limits.
+  final PqtConfig config;
 
-  /// The k-gram window size; clones shorter than this are invisible.
-  final int minTokens;
-
-  /// The process-wide fingerprint store for cross-file matching, or null
-  /// when the unit lives outside any package (in-file matching only).
+  /// The fingerprint store for cross-file matching, or null.
   final DuplicateStore? store;
 
-  /// The analysis context used to locate source positions.
+  /// The analysis context locating the current unit.
   final RuleContext context;
 
-  /// Scope predicate for the store load: consulted per loaded entry, an
-  /// entry outside the project's current `paths`/`exclude` scope is
-  /// dropped from memory AND disk (T8 wiring — see
-  /// [DuplicateStore.ensureLoaded]).
+  /// Scope predicate consulted when loading store entries.
   final InScopePredicate inScope;
+
+  /// Configured duplicated-token ceiling in percent.
+  num get limitPercent => config.duplicationLimitPercent;
+
+  /// Configured k-gram window size in tokens.
+  int get minTokens => config.duplicationMinTokens;
+
+  /// Creates the scan parameters.
+  _Scan({
+    /// The reporting rule instance.
+    required this.rule,
+
+    /// The active gate configuration supplying limits.
+    required this.config,
+
+    /// The fingerprint store for cross-file matching, or null.
+    required this.store,
+
+    /// The analysis context locating the current unit.
+    required this.context,
+
+    /// Scope predicate consulted when loading store entries.
+    required this.inScope,
+  });
+}
+
+/// Computed token, window, and coverage arrays for one unit.
+class _ScanData {
+  /// Extracted tokens in source order.
+  final List<SourceToken> tokens;
+
+  /// K-gram hashes aligned with [tokens].
+  final List<int> grams;
+
+  /// Whether each window matches another recorded file.
+  final List<bool> crossFileWindow;
+
+  /// Difference array marking tokens covered by clone windows.
+  final List<int> cover;
+
+  /// Analyzed file path, or null when unavailable.
+  final String? ownPath;
+
+  /// Bundles per-unit duplication arrays.
+  _ScanData({
+    /// Extracted tokens in source order.
+    required this.tokens,
+
+    /// K-gram hashes aligned with [tokens].
+    required this.grams,
+
+    /// Whether each window matches another recorded file.
+    required this.crossFileWindow,
+
+    /// Difference array marking tokens covered by clone windows.
+    required this.cover,
+
+    /// Analyzed file path, or null when unavailable.
+    required this.ownPath,
+  });
+}
+
+/// Hashes every k-gram window of a file and reports the duplicated-token
+/// share when it exceeds the configured limit.
+class _Visitor extends SimpleAstVisitor<void> {
+  /// Shared scan configuration and state.
+  final _Scan _scan;
 
   /// Creates the visitor for one file's analysis.
   _Visitor(
-    /// The rule instance whose diagnostics are reported.
-    this.rule,
-
-    /// The configured limit in percent.
-    this.limitPercent,
-
-    /// The k-gram window size in tokens.
-    this.minTokens,
-
-    /// The fingerprint store for cross-file matching, or null for
-    /// in-file matching only.
-    this.store,
-
-    /// The analysis context used to locate source positions.
-    this.context,
-
-    /// Scope predicate for the store load (see [inScope]).
-    this.inScope,
+    /// Shared scan configuration and state.
+    this._scan,
   );
 
-  /// Gates this file: hashes its token windows, marks the tokens covered
-  /// by a clone window, and reports once when the duplicated-token share
-  /// exceeds [limitPercent]. The report names the file and groups the
-  /// duplicated regions by their enclosing functions; the share, the
-  /// anchor and the firing condition are the measurement above,
-  /// untouched.
+  /// Scans the compilation unit for duplicated token windows.
   @override
   void visitCompilationUnit(
     /// The file being analyzed.
     CompilationUnit node,
   ) {
     final tokens = extractTokens(node);
-    final total = tokens.length;
-    final DuplicateStore? store = this.store;
-    final String? path = context.currentUnit?.file.path;
-    // A clone of at least minTokens tokens cannot exist in a smaller
-    // file. Drop any stale fingerprint for it first (T8 wiring —
-    // [DuplicateStore.evictFile]): without eviction the old entry would
-    // keep counting toward cross-file matches after the file stopped
-    // being fingerprinted.
-    if (total < minTokens) {
+    final path = _scan.context.currentUnit?.file.path;
+    final store = _scan.store;
+    if (tokens.length < _scan.minTokens) {
       if (store != null && path != null) store.evictFile(path);
       return;
     }
+    final grams = computeGrams(tokens, _scan.minTokens);
+    _recordUnit(_scan, tokens, path);
+    final (duplicatedWindow, crossFileWindow) = _classifyWindows(grams, store);
+    final cover = _buildCoverage(
+      tokens.length,
+      duplicatedWindow,
+      _scan.minTokens,
+    );
+    final data = _ScanData(
+      tokens: tokens,
+      grams: grams,
+      crossFileWindow: crossFileWindow,
+      cover: cover,
+      ownPath: path,
+    );
+    _reportIfOver(_scan, node, data);
+  }
+}
 
-    final grams = computeGrams(tokens, minTokens);
-    final ownCounts = <int, int>{};
-    for (final g in grams) {
-      ownCounts[g] = (ownCounts[g] ?? 0) + 1;
-    }
+/// Loads scoped store entries and records [tokens] for [path].
+void _recordUnit(
+  /// Active scan configuration.
+  _Scan scan,
 
-    // Record this file's fingerprint (tokens are already in hand from the
-    // analyzer — no re-parse) and refresh the store BEFORE querying, so
-    // the file's own grams are in the index: fileCount >= 2 then means
-    // "another file also has this gram". The load applies the project's
-    // current scope (T8 wiring — [inScope]).
-    if (store != null && path != null) {
-      store.ensureLoaded(
-        minTokens: minTokens,
-        exceptPath: path,
-        inScope: inScope,
-      );
-      store.recordFile(
-        path: path,
-        tokens: tokens,
-        minTokens: minTokens,
-        content: context.currentUnit?.content,
-      );
-    }
+  /// Extracted tokens of the unit.
+  List<SourceToken> tokens,
 
-    // A window is a clone when another file has the same gram (cross-file)
-    // or the file repeats it (in-file copy-paste). Cross-file windows are
-    // tracked separately: they alone name counterpart files in the
-    // region entries (see [_counterpartNames]).
-    final duplicatedWindow = List<bool>.filled(grams.length, false);
-    final crossFileWindow = List<bool>.filled(grams.length, false);
-    for (var i = 0; i < grams.length; i++) {
-      final crossFile = (store?.fileCountFor(grams[i]) ?? 0) >= 2;
-      crossFileWindow[i] = crossFile;
-      duplicatedWindow[i] = crossFile || (ownCounts[grams[i]] ?? 0) >= 2;
-    }
+  /// File path of the unit, if known.
+  String? path,
+) {
+  final store = scan.store;
+  if (store == null || path == null) return;
+  store.ensureLoaded(
+    minTokens: scan.minTokens,
+    exceptPath: path,
+    inScope: scan.inScope,
+  );
+  store.recordFile(
+    path: path,
+    tokens: tokens,
+    minTokens: scan.minTokens,
+    content: scan.context.currentUnit?.content,
+  );
+}
 
-    // Propagate window flags to tokens: a token is duplicated when any
-    // window covering it is a clone (difference array, O(n)).
-    final cover = List<int>.filled(total + 1, 0);
-    for (var i = 0; i < grams.length; i++) {
-      if (!duplicatedWindow[i]) continue;
-      cover[i] += 1;
-      cover[i + minTokens] -= 1;
-    }
-    var running = 0;
-    var duplicated = 0;
-    var firstOffset = -1;
-    var firstLength = 0;
-    for (var i = 0; i < total; i++) {
-      running += cover[i];
-      if (running > 0) {
-        duplicated++;
-        if (firstOffset < 0) {
-          firstOffset = tokens[i].offset;
-          firstLength = tokens[i].length;
-        }
+/// Classifies each k-gram window as duplicated and/or cross-file.
+(List<bool>, List<bool>) _classifyWindows(
+  /// K-gram hashes of the unit.
+  List<int> grams,
+
+  /// Optional fingerprint store for cross-file counts.
+  DuplicateStore? store,
+) {
+  final ownCounts = <int, int>{};
+  for (final g in grams) {
+    ownCounts[g] = (ownCounts[g] ?? 0) + 1;
+  }
+  final duplicated = List<bool>.filled(grams.length, false);
+  final crossFile = List<bool>.filled(grams.length, false);
+  for (var i = 0; i < grams.length; i++) {
+    final isCross = (store?.fileCountFor(grams[i]) ?? 0) >= 2;
+    crossFile[i] = isCross;
+    duplicated[i] = isCross || (ownCounts[grams[i]] ?? 0) >= 2;
+  }
+  return (duplicated, crossFile);
+}
+
+/// Builds a difference array marking tokens covered by clone windows.
+List<int> _buildCoverage(
+  /// Total token count in the unit.
+  int total,
+
+  /// Per-window clone flags.
+  List<bool> duplicatedWindow,
+
+  /// K-gram window size.
+  int minTokens,
+) {
+  final cover = List<int>.filled(total + 1, 0);
+  for (var i = 0; i < duplicatedWindow.length; i++) {
+    if (!duplicatedWindow[i]) continue;
+    cover[i] += 1;
+    cover[i + minTokens] -= 1;
+  }
+  return cover;
+}
+
+/// Computes the duplicated token count and first duplicated token range.
+(int, int, int) _summarizeCoverage(
+  /// Extracted tokens of the unit.
+  List<SourceToken> tokens,
+
+  /// Clone-coverage difference array.
+  List<int> cover,
+) {
+  var running = 0;
+  var duplicated = 0;
+  var firstOffset = -1;
+  var firstLength = 0;
+  for (var i = 0; i < tokens.length; i++) {
+    running += cover[i];
+    if (running > 0) {
+      duplicated++;
+      if (firstOffset < 0) {
+        firstOffset = tokens[i].offset;
+        firstLength = tokens[i].length;
       }
     }
-
-    final percent = duplicated / total * 100;
-    if (percent <= limitPercent) return;
-    rule.reportAtSourceRange(
-      SourceRange(firstOffset, firstLength),
-      arguments: [
-        _fileNameFor(context),
-        percent.toStringAsFixed(1),
-        limitPercent.toString(),
-        _duplicatedRegions(
-          node,
-          tokens,
-          cover,
-          grams: grams,
-          crossFileWindow: crossFileWindow,
-          store: store,
-          ownPath: path,
-        ),
-      ],
-    );
   }
+  return (duplicated, firstOffset, firstLength);
+}
+
+/// Reports the unit when its duplicated-token share exceeds the limit.
+void _reportIfOver(
+  /// Active scan configuration.
+  _Scan scan,
+
+  /// Compilation unit being reported.
+  CompilationUnit node,
+
+  /// Per-unit duplication arrays.
+  _ScanData data,
+) {
+  final (duplicated, firstOffset, firstLength) = _summarizeCoverage(
+    data.tokens,
+    data.cover,
+  );
+  final percent = duplicated / data.tokens.length * 100;
+  if (percent <= scan.limitPercent) return;
+  scan.rule.reportAtSourceRange(
+    SourceRange(firstOffset, firstLength),
+    arguments: [
+      _fileNameFor(scan.context),
+      percent.toStringAsFixed(1),
+      scan.limitPercent.toString(),
+      _duplicatedRegions(node, data, scan.store),
+    ],
+  );
 }
 
 /// The message name for the file being analyzed: the visited unit's
@@ -345,39 +431,27 @@ String _duplicatedRegions(
   /// The unit whose declarations own the regions.
   CompilationUnit node,
 
-  /// The file's tokens, in source order.
-  List<SourceToken> tokens,
+  /// Per-unit duplication arrays.
+  _ScanData data,
 
-  /// The clone-coverage difference array over [tokens] (a positive
-  /// running sum marks a duplicated token).
-  List<int> cover, {
-
-  /// The file's k-gram hashes, in source order (window i covers the
-  /// tokens starting at index i).
-  required List<int> grams,
-
-  /// Per-window cross-file flag (parallel to [grams]): true when another
-  /// recorded file also has the gram.
-  required List<bool> crossFileWindow,
-
-  /// The fingerprint store resolving counterpart names, or null
-  /// (in-file matching only — no region ever names a counterpart).
-  required DuplicateStore? store,
-
-  /// The analyzed file's own path, excluded from the counterpart names.
-  required String? ownPath,
-}) {
+  /// The fingerprint store resolving counterpart names, or null.
+  DuplicateStore? store,
+) {
   final lineInfo = node.lineInfo;
   final spans = _functionSpans(node, lineInfo);
-  final entries = _attributeRegions(spans, tokens, cover, lineInfo);
-  final counterparts = _counterpartNames(
-    spans,
-    tokens,
-    grams,
-    crossFileWindow,
-    store,
-    ownPath,
-  );
+  final entries = _attributeRegions(spans, data.tokens, data.cover, lineInfo);
+  final counterparts = _counterpartNames(spans, data, store);
+  return _renderRegions(entries, counterparts);
+}
+
+/// Sorts [entries] by line span and formats up to [_regionCap] of them.
+String _renderRegions(
+  /// Region entries `(owner, label, firstLine, lastLine)`.
+  List<(int, String, int, int)> entries,
+
+  /// Owner-keyed counterpart file names for cross-file regions.
+  Map<int, List<String>> counterparts,
+) {
   entries.sort((
     /// The first region entry being ordered.
     (int, String, int, int) a,
@@ -388,10 +462,10 @@ String _duplicatedRegions(
     final byFirstLine = a.$3.compareTo(b.$3);
     return byFirstLine != 0 ? byFirstLine : a.$4.compareTo(b.$4);
   });
-  final rendered = <String>[];
-  for (final entry in entries.take(_regionCap)) {
-    rendered.add(_formatRegion(entry, counterparts));
-  }
+  final rendered = [
+    for (final entry in entries.take(_regionCap))
+      _formatRegion(entry, counterparts),
+  ];
   final listed = rendered.join(', ');
   final overflow = entries.length - _regionCap;
   return overflow > 0 ? '$listed (+$overflow more)' : listed;
@@ -622,45 +696,60 @@ Map<int, List<String>> _counterpartNames(
   /// The declaration spans, sorted by ascending start offset.
   List<_FunctionSpan> spans,
 
-  /// The file's tokens, in source order (window i starts at token i).
-  List<SourceToken> tokens,
-
-  /// The file's k-gram hashes, in source order.
-  List<int> grams,
-
-  /// Per-window cross-file flag (parallel to [grams]).
-  List<bool> crossFileWindow,
+  /// Per-unit duplication arrays.
+  _ScanData data,
 
   /// The fingerprint store holding the counterpart entries, or null.
   DuplicateStore? store,
-
-  /// The analyzed file's own path, excluded from the names.
-  String? ownPath,
 ) {
   if (store == null) return const <int, List<String>>{};
-  // Owner key -> union of counterpart paths over its attributed grams.
-  final perOwner = <int, Set<String>>{};
-  // One filesFor scan per distinct gram, memoized: a gram can head
-  // several windows.
-  final resolved = <int, List<String>>{};
-  for (var i = 0; i < grams.length; i++) {
-    if (!crossFileWindow[i]) continue;
-    final owner = _innermostSpanIndex(spans, tokens[i].offset);
-    var paths = resolved[grams[i]];
-    if (paths == null) {
-      paths = [
-        for (final path in store.filesFor(grams[i]))
-          if (path != ownPath) _relativeName(path, store.rootPath),
-      ]..sort();
-      resolved[grams[i]] = paths;
-    }
-    (perOwner[owner] ??= <String>{}).addAll(paths);
-  }
+  final perOwner = _collectOwnerCounterparts(spans, data, store);
   return {
     for (final entry in perOwner.entries)
       entry.key: _capNames(entry.value.toList()..sort()),
   };
 }
+
+/// Groups counterpart file paths by the owner of each cross-file window.
+Map<int, Set<String>> _collectOwnerCounterparts(
+  /// The declaration spans, sorted by ascending start offset.
+  List<_FunctionSpan> spans,
+
+  /// Per-unit duplication arrays.
+  _ScanData data,
+
+  /// The fingerprint store holding counterpart entries.
+  DuplicateStore store,
+) {
+  final perOwner = <int, Set<String>>{};
+  final resolved = <int, List<String>>{};
+  for (var i = 0; i < data.grams.length; i++) {
+    if (!data.crossFileWindow[i]) continue;
+    final gram = data.grams[i];
+    final owner = _innermostSpanIndex(spans, data.tokens[i].offset);
+    final paths = resolved.putIfAbsent(
+      gram,
+      () => _resolveCounterparts(store, gram, data.ownPath),
+    );
+    (perOwner[owner] ??= <String>{}).addAll(paths);
+  }
+  return perOwner;
+}
+
+/// Lists sorted relative counterpart file names for [gram], excluding [ownPath].
+List<String> _resolveCounterparts(
+  /// Fingerprint store holding recorded files.
+  DuplicateStore store,
+
+  /// K-gram hash being looked up.
+  int gram,
+
+  /// Analyzed file path to exclude.
+  String? ownPath,
+) => [
+  for (final path in store.filesFor(gram))
+    if (path != ownPath) _relativeName(path, store.rootPath),
+]..sort();
 
 /// Caps a sorted counterpart-name list at [_regionCap] for display,
 /// appending a `(+n more)` marker when names were dropped — mirroring
