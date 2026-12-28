@@ -29,75 +29,96 @@ class PqtDartPlugin extends Plugin {
 
   @override
   void register(PluginRegistry registry) {
-    _registerComplexityGates(registry);
-    _registerStructureGates(registry);
-    _registerHygieneGates(registry);
+    _registerAllRules(registry);
   }
 }
 
-/// Registers the metric gates that score how hard a declaration is to
-/// follow: argument count, the three complexity metrics, coupling,
-/// Halstead volume, the maintainability index, and statement count.
-void _registerComplexityGates(
-  /// The plugin registry that receives the gate registrations.
+/// Complexity gate keys, in registration order.
+const List<String> _complexityGates = <String>[
+  'argument_count',
+  'cognitive',
+  'coupling',
+  'cyclomatic_complexity',
+  'halstead_volume',
+  'maintainability_index',
+  'statement_count',
+];
+
+/// Structure gate keys, in registration order.
+const List<String> _structureGates = <String>[
+  'call_nesting',
+  'class_cohesion',
+  'duplication',
+  'nesting',
+  'response_for_class',
+  'sloc',
+];
+
+/// Hygiene gate keys, in registration order.
+const List<String> _hygieneGates = <String>[
+  'await_in_loop',
+  'debt_markers',
+  'doc_comment',
+  'flag_arguments',
+  'swallowed_errors',
+];
+
+/// Registers every pqt_dart warning rule and the config-error diagnostic.
+void _registerAllRules(
+  /// The plugin registry that receives the rule registrations.
   PluginRegistry registry,
 ) {
-  _registerWarningRules(registry, [
-    ArgumentCountRule(),
-    CognitiveComplexityRule(),
-    CouplingRule(),
-    CyclomaticComplexityRule(),
-    HalsteadVolumeRule(),
-    MaintainabilityIndexRule(),
-    StatementCountRule(),
-  ]);
-}
-
-/// Registers the gates that score how a declaration is built: call
-/// nesting depth, class cohesion, token duplication, nesting depth,
-/// response-for-class coverage, and source line count.
-void _registerStructureGates(
-  /// The plugin registry that receives the gate registrations.
-  PluginRegistry registry,
-) {
-  _registerWarningRules(registry, [
-    CallNestingRule(),
-    ClassCohesionRule(),
-    DuplicationRule(),
-    NestingRule(),
-    ResponseForClassRule(),
-    SlocRule(),
-  ]);
-}
-
-/// Registers the per-declaration hygiene gates: await placement, debt
-/// markers, doc comments, flag arguments, and swallowed errors — plus
-/// the infrastructure diagnostic that surfaces an unusable config file.
-void _registerHygieneGates(
-  /// The plugin registry that receives the gate registrations.
-  PluginRegistry registry,
-) {
-  _registerWarningRules(registry, [
-    AwaitInLoopRule(),
-    DebtMarkersRule(),
-    DocCommentRule(),
-    FlagArgumentsRule(),
-    SwallowedErrorsRule(),
-    // Infrastructure, not a gate: surfaces an unusable pqt_dart.yaml.
-    ConfigErrorRule(),
-  ]);
-}
-
-/// Registers every rule in [rules] as a warning gate on [registry],
-/// one registration per rule in list order.
-void _registerWarningRules(
-  /// The plugin registry that receives the gate registrations.
-  PluginRegistry registry,
-
-  /// The rules to register, in the order they should be registered.
-  List<AbstractAnalysisRule> rules,
-) {
-  for (final rule in rules) {
-    registry.registerWarningRule(rule);
+  for (final gate in _complexityGates) {
+    registry.registerWarningRule(_complexityRule(gate));
   }
+  for (final gate in _structureGates) {
+    registry.registerWarningRule(_structureRule(gate));
+  }
+  for (final gate in _hygieneGates) {
+    registry.registerWarningRule(_hygieneRule(gate));
+  }
+  // Infrastructure, not a gate: surfaces an unusable pqt_dart.yaml.
+  registry.registerWarningRule(ConfigErrorRule());
 }
+
+/// Builds the complexity gate rule for [gate].
+AbstractAnalysisRule _complexityRule(
+  /// Canonical complexity gate key.
+  String gate,
+) => switch (gate) {
+  'argument_count' => ArgumentCountRule(),
+  'cognitive' => CognitiveComplexityRule(),
+  'coupling' => CouplingRule(),
+  'cyclomatic_complexity' => CyclomaticComplexityRule(),
+  'halstead_volume' => HalsteadVolumeRule(),
+  'maintainability_index' => MaintainabilityIndexRule(),
+  'statement_count' => StatementCountRule(),
+  _ => throw ArgumentError.value(gate, 'gate', 'unknown complexity gate'),
+};
+
+/// Builds the structure gate rule for [gate].
+AbstractAnalysisRule _structureRule(
+  /// Canonical structure gate key.
+  String gate,
+) => switch (gate) {
+  'call_nesting' => CallNestingRule(),
+  'class_cohesion' => ClassCohesionRule(),
+  'duplication' => DuplicationRule(),
+  'nesting' => NestingRule(),
+  'response_for_class' => ResponseForClassRule(),
+  'sloc' => SlocRule(),
+  _ => throw ArgumentError.value(gate, 'gate', 'unknown structure gate'),
+};
+
+/// Builds the hygiene gate rule for [gate].
+AbstractAnalysisRule _hygieneRule(
+  /// Canonical hygiene gate key.
+  String gate,
+) => switch (gate) {
+  'await_in_loop' => AwaitInLoopRule(),
+  'debt_markers' => DebtMarkersRule(),
+  'doc_comment' => DocCommentRule(),
+  'flag_arguments' => FlagArgumentsRule(),
+  'swallowed_errors' => SwallowedErrorsRule(),
+  _ => throw ArgumentError.value(gate, 'gate', 'unknown hygiene gate'),
+};
