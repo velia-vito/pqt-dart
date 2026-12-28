@@ -6,6 +6,7 @@ import 'rules/argument_count_rule.dart';
 import 'rules/await_in_loop_rule.dart';
 import 'rules/call_nesting_rule.dart';
 import 'rules/class_cohesion_rule.dart';
+import 'rules/class_sloc_rule.dart';
 import 'rules/cognitive_complexity_rule.dart';
 import 'rules/config_error_rule.dart';
 import 'rules/coupling_rule.dart';
@@ -48,6 +49,7 @@ const List<String> _complexityGates = <String>[
 const List<String> _structureGates = <String>[
   'call_nesting',
   'class_cohesion',
+  'class_sloc',
   'duplication',
   'nesting',
   'response_for_class',
@@ -103,6 +105,7 @@ AbstractAnalysisRule _structureRule(
 ) => switch (gate) {
   'call_nesting' => CallNestingRule(),
   'class_cohesion' => ClassCohesionRule(),
+  'class_sloc' => ClassSlocRule(),
   'duplication' => DuplicationRule(),
   'nesting' => NestingRule(),
   'response_for_class' => ResponseForClassRule(),

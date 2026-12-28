@@ -22,6 +22,7 @@ void main() {
       expect(c.limit('call_nesting'), 4);
       expect(c.limit('nesting'), 4);
       expect(c.limit('sloc'), 1000);
+      expect(c.limit('class_sloc'), 300);
       expect(c.duplicationLimitPercent, 5.0);
       expect(c.duplicationMinTokens, 50);
       expect(c.checkPrivateDocs, isTrue);
@@ -62,6 +63,7 @@ void main() {
         'nesting',
         'doc_comment',
         'sloc',
+        'class_sloc',
         'maintainability_index',
         'class_cohesion',
         'response_for_class',

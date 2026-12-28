@@ -66,6 +66,7 @@ class PqtConfig {
     'nesting',
     'doc_comment',
     'sloc',
+    'class_sloc',
     'maintainability_index',
     'class_cohesion',
     'response_for_class',
@@ -103,6 +104,8 @@ class PqtConfig {
       checkPrivateDocs: true,
       duplicationLimitPercent: _defaultDuplicationLimitPercent,
       duplicationMinTokens: _defaultDuplicationMinTokens,
+      positionalLimits: const <String, int>{},
+      namedLimits: const <String, int>{},
     ));
   }
 
@@ -152,6 +155,20 @@ class PqtConfig {
 
   /// Whether private/local named functions require doc comments.
   bool get checkPrivateDocs => _data.checkPrivateDocs;
+
+  /// Optional positional-parameter limit override for [gate]
+  /// (`argument_count` or `flag_arguments`).
+  int? positionalLimit(String gate) {
+    _requireKnownGate(gate);
+    return _data.positionalLimits[gate];
+  }
+
+  /// Optional named-parameter limit override for [gate]
+  /// (`argument_count` or `flag_arguments`).
+  int? namedLimit(String gate) {
+    _requireKnownGate(gate);
+    return _data.namedLimits[gate];
+  }
 }
 
 /// Mutable parse accumulator: starts from the defaults, receives validated
@@ -178,6 +195,12 @@ class _Accumulator {
   /// Per-gate integer limits; mutable while parsing.
   final Map<String, int> limits;
 
+  /// Optional positional-parameter limit overrides per gate.
+  final Map<String, int> positionalLimits;
+
+  /// Optional named-parameter limit overrides per gate.
+  final Map<String, int> namedLimits;
+
   /// Seeds every field from [defaults]; maps are copied so the defaults
   /// stay untouched.
   _Accumulator(
@@ -189,7 +212,9 @@ class _Accumulator {
       duplicationLimitPercent = defaults._data.duplicationLimitPercent,
       duplicationMinTokens = defaults._data.duplicationMinTokens,
       enabled = Map<String, bool>.of(defaults._data.enabled),
-      limits = Map<String, int>.of(defaults._data.limits);
+      limits = Map<String, int>.of(defaults._data.limits),
+      positionalLimits = Map<String, int>.of(defaults._data.positionalLimits),
+      namedLimits = Map<String, int>.of(defaults._data.namedLimits);
 
   /// Freezes the accumulated values into an immutable [PqtConfig].
   PqtConfig build() => PqtConfig._((
@@ -200,6 +225,8 @@ class _Accumulator {
     checkPrivateDocs: checkPrivateDocs,
     duplicationLimitPercent: duplicationLimitPercent,
     duplicationMinTokens: duplicationMinTokens,
+    positionalLimits: positionalLimits,
+    namedLimits: namedLimits,
   ));
 }
 
@@ -219,6 +246,12 @@ class _GateValues {
 
   /// Validated `min_tokens` value (null = key absent).
   int? minTokens;
+
+  /// Validated `positional_limit` value (null = key absent).
+  int? positionalLimit;
+
+  /// Validated `named_limit` value (null = key absent).
+  int? namedLimit;
 }
 
 /// Normalized config parts stored as-is by [PqtConfig._]: callers pass
@@ -233,6 +266,8 @@ typedef _ConfigParts = ({
   bool checkPrivateDocs,
   num duplicationLimitPercent,
   int duplicationMinTokens,
+  Map<String, int> positionalLimits,
+  Map<String, int> namedLimits,
 });
 
 /// Default integer limit per gate, keyed by gate name.
@@ -304,6 +339,9 @@ const Map<String, int> _defaultLimits = <String, int>{
   'call_nesting': 4,
   'nesting': 4,
   'sloc': 1000,
+  // No single published per-class line standard; 300 matches oxlint's
+  // max-lines default as a pragmatic god-class alarm.
+  'class_sloc': 300,
   'maintainability_index': 40,
   'class_cohesion': 2,
   'response_for_class': 50,
@@ -344,6 +382,18 @@ const List<String> _numericSpecKeys = <String>['enabled', 'limit'];
 const Map<String, List<String>> _gateAllowedKeys = <String, List<String>>{
   'doc_comment': <String>['enabled', 'check_private'],
   'duplication': <String>['enabled', 'limit_percent', 'min_tokens'],
+  'argument_count': <String>[
+    'enabled',
+    'limit',
+    'positional_limit',
+    'named_limit',
+  ],
+  'flag_arguments': <String>[
+    'enabled',
+    'limit',
+    'positional_limit',
+    'named_limit',
+  ],
 };
 
 /// Parses an already-extracted config document: the top-level mapping of
@@ -484,6 +534,12 @@ void _commitGateValues(
   if (values.minTokens != null) {
     acc.duplicationMinTokens = values.minTokens!;
   }
+  if (values.positionalLimit != null) {
+    acc.positionalLimits[gate] = values.positionalLimit!;
+  }
+  if (values.namedLimit != null) {
+    acc.namedLimits[gate] = values.namedLimit!;
+  }
 }
 
 /// Parses one spec entry's value for [gate] into [values]. The spec key
@@ -531,6 +587,14 @@ void _applySpecKey(
       values.percent = _percent(value, where);
     case 'min_tokens':
       values.minTokens = _minTokensInt(value, where);
+    case 'positional_limit':
+      values.positionalLimit = _zeroAllowedGates.contains(gate)
+          ? _nonNegativeInt(value, 'gates.$gate.positional_limit', where)
+          : _positiveInt(value, 'gates.$gate.positional_limit', where);
+    case 'named_limit':
+      values.namedLimit = _zeroAllowedGates.contains(gate)
+          ? _nonNegativeInt(value, 'gates.$gate.named_limit', where)
+          : _positiveInt(value, 'gates.$gate.named_limit', where);
   }
 }
 
