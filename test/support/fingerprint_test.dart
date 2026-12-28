@@ -145,5 +145,25 @@ void f() {
       ], 3);
       expect(voidKw, isNot(intKw));
     });
+
+    test('isRepetitiveWindow skips uniform declaration boilerplate', () {
+      final fields = tokensOf(
+        List.generate(14, (i) => 'final String f$i;').join('\n'),
+      );
+      expect(isRepetitiveWindow(fields, 0, 50), isTrue);
+      expect(nonRepetitiveGrams(fields, 50), isEmpty);
+
+      final params = tokensOf(
+        'class C { const C({${List.generate(11, (i) => 'required this.p$i,').join(' ')}}); }',
+      );
+      final reqStart = params.indexWhere((t) => t.lexeme == 'required');
+      expect(isRepetitiveWindow(params, reqStart, 50), isTrue);
+
+      final enumVals = tokensOf(
+        'enum E { ${List.generate(27, (i) => 'v$i').join(', ')} }',
+      );
+      final enumStart = enumVals.indexWhere((t) => t.lexeme == 'v0');
+      expect(isRepetitiveWindow(enumVals, enumStart, 50), isTrue);
+    });
   });
 }

@@ -45,7 +45,9 @@ class SourceToken {
 ///   hashed as-is.
 /// * 2 — directive ranges excluded (G1/P2); identifier tokens hash as a
 ///   fixed placeholder (G1/P3).
-const int fingerprintFormatVersion = 2;
+/// * 3 — uniform repetitive declaration/list windows excluded from
+///   duplicate indexing (see [isRepetitiveWindow]).
+const int fingerprintFormatVersion = 3;
 
 /// FNV-1a 64-bit offset basis (standard constant).
 const _fnvBasis = 0xcbf29ce484222325;
@@ -143,6 +145,54 @@ List<int> computeGrams(List<SourceToken> tokens, int k) {
   return grams;
 }
 
+/// Normalized key for [token] used in fingerprinting and uniformity checks.
+String _normalizedLexeme(SourceToken token) =>
+    token.isIdentifier ? _identifierPlaceholder : token.lexeme;
+
+/// Maximum repeating cycle length treated as a uniform boilerplate window
+/// (e.g. `enumValue,` = 2, `final String x;` = 4, `required this.x,` = 5).
+const int _maxRepetitivePeriod = 8;
+
+/// Minimum number of full cycle repetitions required to classify a window
+/// as uniform boilerplate rather than a genuine duplicated block.
+const int _minRepetitiveCycles = 3;
+
+/// Whether the [k]-token window starting at [start] is composed entirely of
+/// a short repeating cycle (period 1..[_maxRepetitivePeriod], repeated at
+/// least [_minRepetitiveCycles] times), such as consecutive field
+/// declarations, `required this.x,` parameters, enum values, or registry
+/// lists.
+bool isRepetitiveWindow(List<SourceToken> tokens, int start, int k) {
+  final end = start + k;
+  if (end > tokens.length || k < _minRepetitiveCycles) return false;
+  final maxPeriod = k ~/ _minRepetitiveCycles;
+  final cap = maxPeriod < _maxRepetitivePeriod
+      ? maxPeriod
+      : _maxRepetitivePeriod;
+  for (var period = 1; period <= cap; period++) {
+    var repeats = true;
+    for (var i = start + period; i < end; i++) {
+      if (_normalizedLexeme(tokens[i]) !=
+          _normalizedLexeme(tokens[i - period])) {
+        repeats = false;
+        break;
+      }
+    }
+    if (repeats) return true;
+  }
+  return false;
+}
+
+/// Returns the non-repetitive k-gram hashes of [tokens] (deduplicated
+/// windows that are NOT uniform boilerplate per [isRepetitiveWindow]).
+List<int> nonRepetitiveGrams(List<SourceToken> tokens, int k) {
+  final grams = computeGrams(tokens, k);
+  return [
+    for (var i = 0; i < grams.length; i++)
+      if (!isRepetitiveWindow(tokens, i, k)) grams[i],
+  ];
+}
+
 /// One token's fingerprint hash (G1/P3): IDENTIFIER tokens hash as
 /// [_identifierPlaceholder] instead of their lexeme — renaming
 /// identifiers must not change fingerprints — everything else hashes as
@@ -150,7 +200,7 @@ List<int> computeGrams(List<SourceToken> tokens, int k) {
 int _tokenFingerprintHash(
   /// The token whose lexeme is hashed.
   SourceToken token,
-) => stableHash(token.isIdentifier ? _identifierPlaceholder : token.lexeme);
+) => stableHash(_normalizedLexeme(token));
 
 /// FNV-1a fold of the k-token window beginning at [start]: each token's
 /// pre-hashed value is folded as 8-byte big-endian values, so token

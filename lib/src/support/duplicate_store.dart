@@ -58,6 +58,9 @@ class DuplicateStore {
   /// Whether this session has loaded the store at least once.
   bool _loaded = false;
 
+  /// Whether full-project in-scope discovery has run for this load.
+  bool _fullScanDone = false;
+
   /// The `min_tokens` the current load used; a change forces a reload.
   int _loadedMinTokens = 0;
 
@@ -81,12 +84,63 @@ class DuplicateStore {
     String? exceptPath,
     InScopePredicate? inScope,
   }) {
-    if (_loaded && _loadedMinTokens == minTokens) return;
+    if (_loaded && _loadedMinTokens == minTokens) {
+      _pruneDeletedOrOutOfScope(inScope);
+      if (inScope != null && !_fullScanDone) {
+        _fullScanDone = true;
+        _scanMissingProjectFiles(minTokens, exceptPath, inScope);
+        _index.clear();
+        _applyEntriesToIndex();
+      }
+      return;
+    }
     _loaded = true;
+    _fullScanDone = inScope != null;
     _loadedMinTokens = minTokens;
     _entries.clear();
     _index.clear();
     _loadEntries(minTokens, exceptPath, inScope);
+    if (inScope != null) {
+      _scanMissingProjectFiles(minTokens, exceptPath, inScope);
+    }
+    _applyEntriesToIndex();
+  }
+
+  /// Drops any loaded entry whose file no longer exists on disk or moved
+  /// outside [inScope] (prevents renamed/deleted files from matching).
+  void _pruneDeletedOrOutOfScope(InScopePredicate? inScope) {
+    final stalePaths = <String>[
+      for (final entry in _entries.values)
+        if (!File(entry.path).existsSync() ||
+            (inScope != null && !inScope(entry.path)))
+          entry.path,
+    ];
+    for (final path in stalePaths) {
+      evictFile(path);
+    }
+  }
+
+  /// Discovers all in-scope `.dart` files under [rootPath] that are not
+  /// yet in [_entries] (and not [exceptPath]), parses them, and persists
+  /// their entries so cold and warm runs produce identical results
+  /// regardless of analysis order.
+  void _scanMissingProjectFiles(
+    int minTokens,
+    String? exceptPath,
+    InScopePredicate inScope,
+  ) {
+    final exceptKey = exceptPath == null ? null : _canonicalKey(exceptPath);
+    for (final file in _discoverDartFiles(Directory(rootPath))) {
+      if (!inScope(file.path)) continue;
+      final key = _canonicalKey(file.path);
+      if (exceptKey != null && key == exceptKey) continue;
+      if (_entries.containsKey(key)) continue;
+      final rescanned = _rescanEntry(file.path, minTokens);
+      if (rescanned != null && rescanned.grams.isNotEmpty) {
+        _entries[key] = rescanned;
+        _writeEntry(rootPath, rescanned);
+      }
+    }
   }
 
   /// Records [tokens] as the fingerprint of [path] under [minTokens].
@@ -112,7 +166,7 @@ class DuplicateStore {
         existing.minTokens == minTokens) {
       return; // unchanged content: nothing to do
     }
-    final grams = computeGrams(tokens, minTokens);
+    final grams = nonRepetitiveGrams(tokens, minTokens);
     _removeFromIndex(existing?.grams);
     _addToIndex(grams);
     final entry = _Entry(
@@ -186,8 +240,6 @@ class DuplicateStore {
     for (final file in _collectFileStates(dir)) {
       _applyEntryFile(file, minTokens, exceptPath, inScope);
     }
-    // Build the index from surviving entries.
-    _applyEntriesToIndex();
   }
 
   /// Applies one entry [file] to the store: parses it, then drops or
@@ -247,6 +299,7 @@ class DuplicateStore {
     final rescanned = _rescanEntry(entry.path, minTokens);
     if (rescanned != null) {
       _entries[_canonicalKey(entry.path)] = rescanned;
+      _writeEntry(rootPath, rescanned);
     }
   }
 
@@ -292,6 +345,7 @@ class DuplicateStore {
       final rescanned = _rescanEntry(entry.path, minTokens, content: content);
       if (rescanned != null) {
         _entries[key] = rescanned;
+        _writeEntry(rootPath, rescanned);
       } else {
         _deleteQuietly(file); // unparseable: drop
       }
@@ -386,6 +440,42 @@ List<File> _collectFileStates(
   }
 }
 
+/// Directory names skipped during full-project `.dart` discovery.
+const Set<String> _ignoredDiscoveryDirs = <String>{
+  '.dart_tool',
+  '.pqt-cache',
+  '.git',
+  '.worktrees',
+  'build',
+};
+
+/// Recursively lists `.dart` files under [root], skipping build/cache
+/// directories; unreadable directories degrade to empty.
+List<File> _discoverDartFiles(Directory root) {
+  final found = <File>[];
+  if (!root.existsSync()) return found;
+  void walk(Directory dir) {
+    List<FileSystemEntity> children;
+    try {
+      children = dir.listSync(followLinks: false);
+    } on FileSystemException {
+      return;
+    }
+    for (final entity in children) {
+      if (entity is Directory) {
+        if (_ignoredDiscoveryDirs.contains(p.basename(entity.path))) continue;
+        walk(entity);
+      } else if (entity is File && entity.path.endsWith('.dart')) {
+        found.add(entity);
+      }
+    }
+  }
+
+  walk(root);
+  found.sort((a, b) => a.path.compareTo(b.path));
+  return found;
+}
+
 /// Reads and parses one entry [file]; returns null when unreadable or
 /// corrupt — the caller treats null as "no fingerprint" and self-heals
 /// by deleting the file. Narrowed from the former bare catch: the only
@@ -454,7 +544,7 @@ _Entry? _rescanEntry(
       path,
       minTokens,
       _FileStat(stableHash(text), _mtimeMs(path), _size(path)),
-      computeGrams(tokens, minTokens),
+      nonRepetitiveGrams(tokens, minTokens),
     ),
   );
 }

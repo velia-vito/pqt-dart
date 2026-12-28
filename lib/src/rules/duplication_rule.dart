@@ -234,7 +234,12 @@ class _Visitor extends SimpleAstVisitor<void> {
     }
     final grams = computeGrams(tokens, _scan.minTokens);
     _recordUnit(_scan, tokens, path);
-    final (duplicatedWindow, crossFileWindow) = _classifyWindows(grams, store);
+    final (duplicatedWindow, crossFileWindow) = _classifyWindows(
+      tokens,
+      grams,
+      _scan.minTokens,
+      store,
+    );
     final cover = _buildCoverage(
       tokens.length,
       duplicatedWindow,
@@ -277,21 +282,35 @@ void _recordUnit(
   );
 }
 
-/// Classifies each k-gram window as duplicated and/or cross-file.
+/// Classifies each k-gram window as duplicated and/or cross-file,
+/// ignoring uniform repetitive boilerplate windows ([isRepetitiveWindow]).
 (List<bool>, List<bool>) _classifyWindows(
+  /// Extracted tokens of the unit.
+  List<SourceToken> tokens,
+
   /// K-gram hashes of the unit.
   List<int> grams,
+
+  /// K-gram window size in tokens.
+  int minTokens,
 
   /// Optional fingerprint store for cross-file counts.
   DuplicateStore? store,
 ) {
   final ownCounts = <int, int>{};
-  for (final g in grams) {
+  final repetitive = List<bool>.generate(
+    grams.length,
+    (i) => isRepetitiveWindow(tokens, i, minTokens),
+  );
+  for (var i = 0; i < grams.length; i++) {
+    if (repetitive[i]) continue;
+    final g = grams[i];
     ownCounts[g] = (ownCounts[g] ?? 0) + 1;
   }
   final duplicated = List<bool>.filled(grams.length, false);
   final crossFile = List<bool>.filled(grams.length, false);
   for (var i = 0; i < grams.length; i++) {
+    if (repetitive[i]) continue;
     final isCross = (store?.fileCountFor(grams[i]) ?? 0) >= 2;
     crossFile[i] = isCross;
     duplicated[i] = isCross || (ownCounts[grams[i]] ?? 0) >= 2;
