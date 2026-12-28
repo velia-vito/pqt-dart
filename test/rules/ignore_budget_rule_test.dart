@@ -65,4 +65,26 @@ void f() {}
 void f() {}
 ''');
   }
+
+  void test_ignore_for_file_is_counted() async {
+    final source = '''
+// ignore_for_file: pqt_dart/pqt_nesting
+void f() {}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('void'), 'void'.length),
+    ]);
+  }
+
+  void test_limit_allows_up_to_budget() async {
+    _useConfig('''
+gates:
+  ignore_budget:
+    limit: 1
+''');
+    await assertNoDiagnostics('''
+// ignore: pqt_dart/pqt_nesting
+void f() {}
+''');
+  }
 }

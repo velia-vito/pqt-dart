@@ -66,4 +66,23 @@ class Commented {
 }
 ''');
   }
+
+  void test_enum_and_extension_are_measured() async {
+    _useLimit(2);
+    final source = '''
+enum Color {
+  red,
+  green,
+}
+
+extension Ext on int {
+  int a() => 1;
+  int b() => 2;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Color'), 'Color'.length),
+      lint(source.indexOf('Ext'), 'Ext'.length),
+    ]);
+  }
 }

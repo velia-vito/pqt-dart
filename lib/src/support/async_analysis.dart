@@ -26,14 +26,91 @@ bool isFutureTypedExpression(Expression expr) {
 
 /// Whether [expr]'s resulting `Future` is explicitly discarded in a bare
 /// [ExpressionStatement] (not awaited, returned, assigned, chained, or
-/// wrapped in `unawaited(...)`).
+/// wrapped in `unawaited(...)`). Unwraps surrounding parentheses.
 bool isFireAndForgetFutureCall(Expression expr) {
   if (!isFutureTypedExpression(expr)) return false;
-  final parent = expr.parent;
-  if (parent is ExpressionStatement && parent.expression == expr) {
+  AstNode cur = expr;
+  while (cur.parent is ParenthesizedExpression) {
+    cur = cur.parent!;
+  }
+  final parent = cur.parent;
+  if (parent is ExpressionStatement && parent.expression == cur) {
     return !_isExplicitlyUnawaitedCall(expr);
   }
   return false;
+}
+
+/// If [expr] is the initializer of a local `VariableDeclarationStatement`
+/// (`final f = expr;`), returns `(variableElement, statement)`; else `null`.
+(LocalVariableElement, VariableDeclarationStatement)? assignedFutureVariable(
+  Expression expr,
+) {
+  AstNode cur = expr;
+  while (cur.parent is ParenthesizedExpression) {
+    cur = cur.parent!;
+  }
+  final decl = cur.parent;
+  if (decl is! VariableDeclaration || decl.initializer != cur) return null;
+  final list = decl.parent;
+  if (list is! VariableDeclarationList) return null;
+  final stmt = list.parent;
+  if (stmt is! VariableDeclarationStatement) return null;
+  final el = decl.declaredFragment?.element;
+  if (el is! LocalVariableElement) return null;
+  return (el, stmt);
+}
+
+/// Whether [stmt] awaits [variable] directly (`await f`) or via
+/// `Future.wait([..., f, ...])` / `Future.any([..., f, ...])`.
+bool awaitsVariable(Statement stmt, LocalVariableElement variable) {
+  var awaited = false;
+  void walk(AstNode node) {
+    if (awaited) return;
+    if (node is AwaitExpression) {
+      if (_expressionReferencesVariable(node.expression, variable)) {
+        awaited = true;
+        return;
+      }
+    }
+    for (final child in node.childEntities.whereType<AstNode>()) {
+      walk(child);
+    }
+  }
+
+  walk(stmt);
+  return awaited;
+}
+
+/// Whether [expr] references [variable] (directly or inside a `Future.wait`
+/// / `Future.any` argument list).
+bool _expressionReferencesVariable(
+  Expression expr,
+  LocalVariableElement variable,
+) {
+  if (expr is SimpleIdentifier && expr.element == variable) return true;
+  if (expr is ParenthesizedExpression) {
+    return _expressionReferencesVariable(expr.expression, variable);
+  }
+  if (expr is MethodInvocation && _isFutureCombinator(expr)) {
+    for (final arg in expr.argumentList.arguments) {
+      final argExpr = arg.argumentExpression;
+      if (argExpr is ListLiteral) {
+        for (final el in argExpr.elements) {
+          if (el is Expression && _expressionReferencesVariable(el, variable)) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/// Whether [call] is `Future.wait(...)` or `Future.any(...)`.
+bool _isFutureCombinator(MethodInvocation call) {
+  final el = call.methodName.element;
+  return el?.library?.uri.toString() == 'dart:async' &&
+      (el?.name == 'wait' || el?.name == 'any');
 }
 
 /// Whether [expr] is a call to `dart:async`'s `unawaited(...)`.
@@ -43,11 +120,8 @@ bool _isExplicitlyUnawaitedCall(Expression expr) {
   return el?.name == 'unawaited' && el?.library?.uri.toString() == 'dart:async';
 }
 
-/// Returns statements appearing after [expr]'s enclosing
-/// [ExpressionStatement] in the same [Block], or empty otherwise.
-List<Statement> followingStatements(Expression expr) {
-  final stmt = expr.parent;
-  if (stmt is! ExpressionStatement) return const <Statement>[];
+/// Returns statements appearing after [stmt] in the same [Block], or empty.
+List<Statement> statementsAfter(Statement stmt) {
   final block = stmt.parent;
   if (block is! Block) return const <Statement>[];
   final idx = block.statements.indexOf(stmt);
@@ -55,6 +129,18 @@ List<Statement> followingStatements(Expression expr) {
     return const <Statement>[];
   }
   return block.statements.sublist(idx + 1);
+}
+
+/// Returns statements appearing after [expr]'s enclosing
+/// [ExpressionStatement] in the same [Block], or empty otherwise.
+List<Statement> followingStatements(Expression expr) {
+  AstNode cur = expr;
+  while (cur.parent is ParenthesizedExpression) {
+    cur = cur.parent!;
+  }
+  final stmt = cur.parent;
+  if (stmt is! ExpressionStatement) return const <Statement>[];
+  return statementsAfter(stmt);
 }
 
 /// Collects resolved state/target elements (local variables, parameters,
@@ -81,14 +167,20 @@ Set<Element> referencedStateElements(AstNode node) {
   return out;
 }
 
-/// Whether any statement in [following] touches an element already referenced
-/// by the unawaited [call] (receiver, arguments, fields, or locals),
-/// indicating code can execute before [call] returns its result/effects.
-bool hasDependentStatementAfter(Expression call, List<Statement> following) {
+/// Whether any statement in [following] (before [awaitedVar] is awaited,
+/// if supplied) touches an element already referenced by [call].
+bool hasDependentStatementAfter(
+  Expression call,
+  List<Statement> following, {
+  LocalVariableElement? awaitedVar,
+}) {
   if (following.isEmpty) return false;
   final targets = referencedStateElements(call);
   if (targets.isEmpty) return false;
   for (final stmt in following) {
+    if (awaitedVar != null && awaitsVariable(stmt, awaitedVar)) {
+      return false;
+    }
     final touched = referencedStateElements(stmt);
     for (final el in touched) {
       if (targets.contains(el)) return true;

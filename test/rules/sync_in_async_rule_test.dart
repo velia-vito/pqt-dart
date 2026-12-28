@@ -62,4 +62,34 @@ class Cache {
 Future<String> load(Cache c) async => c.getSync();
 ''');
   }
+
+  void test_sync_io_inside_async_star_generator_fires() async {
+    final source = '''
+import 'dart:io';
+
+Stream<bool> watch(File f) async* {
+  yield f.existsSync();
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('f.existsSync()'), 'f.existsSync()'.length),
+    ]);
+  }
+
+  void test_sync_io_inside_nested_async_closure_fires() async {
+    final source = '''
+import 'dart:io';
+
+void schedule(void Function() cb) => cb();
+
+void outer(File f) {
+  schedule(() async {
+    f.existsSync();
+  });
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('f.existsSync()'), 'f.existsSync()'.length),
+    ]);
+  }
 }

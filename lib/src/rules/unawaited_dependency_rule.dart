@@ -42,6 +42,9 @@ class UnawaitedDependencyRule extends PqtFunctionRule {
          config: config,
          check: _checkUnawaitedDependency,
        );
+
+  @override
+  bool get measuresEveryExpression => true;
 }
 
 /// Checks [shape]'s body for async-in-sync and dependent unawaited calls.
@@ -58,15 +61,26 @@ void _checkUnawaitedDependency(FunctionGate gate, FunctionShape shape) {
       return;
     }
     final expr = node as Expression;
-    if (!isFireAndForgetFutureCall(expr)) return;
-    if (!isAsync) {
-      occurrences.add(expr);
-      return;
-    }
-    final following = followingStatements(expr);
-    if (hasDependentStatementAfter(expr, following)) {
+    if (_isHazard(expr, isAsync: isAsync)) {
       occurrences.add(expr);
     }
   });
   reportFunctionOccurrences(gate, shape, occurrences);
+}
+
+/// Whether [expr] is an unawaited async call with an ordering hazard.
+bool _isHazard(Expression expr, {required bool isAsync}) {
+  if (isFireAndForgetFutureCall(expr)) {
+    if (!isAsync) return true;
+    return hasDependentStatementAfter(expr, followingStatements(expr));
+  }
+  if (!isAsync || !isFutureTypedExpression(expr)) return false;
+  final assigned = assignedFutureVariable(expr);
+  if (assigned == null) return false;
+  final (variable, stmt) = assigned;
+  return hasDependentStatementAfter(
+    expr,
+    statementsAfter(stmt),
+    awaitedVar: variable,
+  );
 }

@@ -271,4 +271,67 @@ class Impl extends Base {
       lint(source.indexOf('hook(int a, int b) {}'), 'hook'.length),
     ]);
   }
+
+  void test_split_positional_and_named_limits_clean() async {
+    _useRule(
+      ArgumentCountRule(
+        PqtConfig.parseYaml('''
+gates:
+  argument_count:
+    positional_limit: 2
+    named_limit: 6
+'''),
+      ),
+    );
+    await assertNoDiagnostics('''
+void widget(int a, int b, {int c = 0, int d = 0, int e = 0, int f = 0, int g = 0, int h = 0}) {}
+''');
+  }
+
+  void test_split_positional_limit_fires() async {
+    _useRule(
+      ArgumentCountRule(
+        PqtConfig.parseYaml('''
+gates:
+  argument_count:
+    positional_limit: 2
+    named_limit: 6
+'''),
+      ),
+    );
+    final source = '''
+void bad(int a, int b, int c, {int d = 0}) {}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('bad'),
+        'bad'.length,
+        messageContainsAll: [
+          '3 positional parameters, exceeding the limit of 2',
+        ],
+      ),
+    ]);
+  }
+
+  void test_split_named_limit_fires() async {
+    _useRule(
+      ArgumentCountRule(
+        PqtConfig.parseYaml('''
+gates:
+  argument_count:
+    named_limit: 2
+'''),
+      ),
+    );
+    final source = '''
+void cfg({int a = 0, int b = 0, int c = 0}) {}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('cfg'),
+        'cfg'.length,
+        messageContainsAll: ['3 named parameters, exceeding the limit of 2'],
+      ),
+    ]);
+  }
 }

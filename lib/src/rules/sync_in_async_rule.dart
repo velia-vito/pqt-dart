@@ -31,6 +31,9 @@ class SyncInAsyncRule extends PqtFunctionRule {
          config: config,
          check: _checkSyncInAsync,
        );
+
+  @override
+  bool get measuresEveryExpression => true;
 }
 
 /// Finds blocking sync `dart:io` calls inside an async function body.

@@ -263,4 +263,69 @@ class Impl extends Base {
       lint(source.indexOf('run(bool a, bool b) {}'), 'run'.length),
     ]);
   }
+
+  void test_split_positional_and_named_flag_limits_clean() async {
+    _useRule(
+      FlagArgumentsRule(
+        PqtConfig.parseYaml('''
+gates:
+  flag_arguments:
+    positional_limit: 0
+    named_limit: 2
+'''),
+      ),
+    );
+    await assertNoDiagnostics('''
+void ok({bool a = false, bool b = false}) {}
+''');
+  }
+
+  void test_split_positional_flag_limit_fires() async {
+    _useRule(
+      FlagArgumentsRule(
+        PqtConfig.parseYaml('''
+gates:
+  flag_arguments:
+    positional_limit: 0
+    named_limit: 2
+'''),
+      ),
+    );
+    final source = '''
+void bad(bool a, {bool b = false}) {}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('bad'),
+        'bad'.length,
+        messageContainsAll: [
+          '1 positional boolean parameters, exceeding the limit of 0',
+        ],
+      ),
+    ]);
+  }
+
+  void test_split_named_flag_limit_fires() async {
+    _useRule(
+      FlagArgumentsRule(
+        PqtConfig.parseYaml('''
+gates:
+  flag_arguments:
+    named_limit: 1
+'''),
+      ),
+    );
+    final source = '''
+void bad({bool a = false, bool b = false}) {}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('bad'),
+        'bad'.length,
+        messageContainsAll: [
+          '2 named boolean parameters, exceeding the limit of 1',
+        ],
+      ),
+    ]);
+  }
 }

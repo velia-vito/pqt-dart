@@ -38,4 +38,23 @@ int f(int x) {
 }
 ''');
   }
+
+  void test_double_and_negative_literals_fire() async {
+    final source = '''
+double scale(double x) => x * 3.14 - 42;
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('3.14'), '3.14'.length),
+      lint(source.indexOf('42'), '42'.length),
+    ]);
+  }
+
+  void test_const_literal_and_default_param_are_clean() async {
+    await assertNoDiagnostics('''
+int f([int limit = 50]) {
+  final list = const [10, 20, 30];
+  return list.length + limit;
+}
+''');
+  }
 }
