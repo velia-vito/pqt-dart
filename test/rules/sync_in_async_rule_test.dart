@@ -25,10 +25,7 @@ Future<bool> check(File f) async {
 }
 ''';
     await assertDiagnostics(source, [
-      lint(
-        source.indexOf('f.existsSync()'),
-        'f.existsSync()'.length,
-      ),
+      lint(source.indexOf('f.existsSync()'), 'f.existsSync()'.length),
     ]);
   }
 

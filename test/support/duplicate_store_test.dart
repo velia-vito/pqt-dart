@@ -558,9 +558,9 @@ void main() {
     File(pathA).writeAsStringSync(updated);
     final reloaded = DuplicateStore(tempRoot.path);
     reloaded.ensureLoaded(minTokens: 3);
-    final decoded =
-        jsonDecode(entryFiles().single.readAsStringSync())
-            as Map<String, Object?>;
+    final decoded = jsonDecode(
+      entryFiles().single.readAsStringSync(),
+    ) as Map<String, Object?>;
     expect(decoded['contentHash'], stableHash(updated));
   });
 }

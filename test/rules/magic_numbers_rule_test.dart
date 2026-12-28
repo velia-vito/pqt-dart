@@ -20,9 +20,7 @@ class MagicNumbersRuleTest extends AnalysisRuleTest {
     final source = '''
 int scale(int x) => x * 42;
 ''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('42'), '42'.length),
-    ]);
+    await assertDiagnostics(source, [lint(source.indexOf('42'), '42'.length)]);
   }
 
   void test_trivial_literals_are_clean() async {

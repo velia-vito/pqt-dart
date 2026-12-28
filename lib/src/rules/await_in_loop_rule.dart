@@ -146,11 +146,7 @@ bool _isInsideLoop(
 /// Whether [awaitNode] sits in a loop header part that executes only once
 /// before iteration begins (`for (final x in await load())` iterable or a
 /// C-style `for`'s initializer).
-bool _isOncePerLoopHeader(
-  AstNode loop,
-  AstNode child,
-  AstNode awaitNode,
-) {
+bool _isOncePerLoopHeader(AstNode loop, AstNode child, AstNode awaitNode) {
   ForLoopParts? parts;
   if (loop is ForStatement) {
     parts = loop.forLoopParts;

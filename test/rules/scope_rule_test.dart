@@ -159,8 +159,10 @@ int alphaBravoCharlie() {
   /// Records [content] as ANOTHER file's fingerprint under the temp root
   /// (harness paths for the analyzed file do not exist on the real FS).
   void _recordOtherFile(String content) {
-    final path = '${tempRoot.path}/other.dart';
-    File(path).writeAsStringSync(content);
+    final path = '${tempRoot.path}/lib/other.dart';
+    File(path)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(content);
     store.recordFile(
       path: path,
       tokens: tokensOf(content),

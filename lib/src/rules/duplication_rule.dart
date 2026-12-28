@@ -103,7 +103,7 @@ class DuplicationRule extends AnalysisRule {
       return;
     }
     final store = _store ?? _storeFor(context);
-    final rootPath = context.package?.root.path;
+    final rootPath = store?.rootPath ?? context.package?.root.path;
     final scan = _Scan(
       rule: this,
       config: config,
