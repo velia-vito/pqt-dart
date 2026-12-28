@@ -363,6 +363,9 @@ List<int> _buildCoverage(
   return (duplicated, firstOffset, firstLength);
 }
 
+/// Multiplier converting a ratio in `[0, 1]` to a percentage.
+const int _percentMultiplier = 100;
+
 /// Reports the unit when its duplicated-token share exceeds the limit.
 void _reportIfOver(
   /// Active scan configuration.
@@ -378,7 +381,7 @@ void _reportIfOver(
     data.tokens,
     data.cover,
   );
-  final percent = duplicated / data.tokens.length * 100;
+  final percent = duplicated / data.tokens.length * _percentMultiplier;
   if (percent <= scan.limitPercent) return;
   scan.rule.reportAtSourceRange(
     SourceRange(firstOffset, firstLength),

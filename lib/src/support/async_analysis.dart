@@ -64,13 +64,17 @@ bool isFireAndForgetFutureCall(Expression expr) {
 /// `Future.wait([..., f, ...])` / `Future.any([..., f, ...])`.
 bool awaitsVariable(Statement stmt, LocalVariableElement variable) {
   var awaited = false;
-  void walk(AstNode node) {
+
+  /// Recursively checks [node] for an `await` referencing [variable].
+  void walk(
+    /// Current AST node being inspected.
+    AstNode node,
+  ) {
     if (awaited) return;
-    if (node is AwaitExpression) {
-      if (_expressionReferencesVariable(node.expression, variable)) {
-        awaited = true;
-        return;
-      }
+    if (node is AwaitExpression &&
+        _expressionReferencesVariable(node.expression, variable)) {
+      awaited = true;
+      return;
     }
     for (final child in node.childEntities.whereType<AstNode>()) {
       walk(child);
@@ -84,22 +88,36 @@ bool awaitsVariable(Statement stmt, LocalVariableElement variable) {
 /// Whether [expr] references [variable] (directly or inside a `Future.wait`
 /// / `Future.any` argument list).
 bool _expressionReferencesVariable(
+  /// Expression being awaited.
   Expression expr,
+
+  /// Local `Future` variable element to match.
   LocalVariableElement variable,
 ) {
-  if (expr is SimpleIdentifier && expr.element == variable) return true;
+  if (expr is SimpleIdentifier) return expr.element == variable;
   if (expr is ParenthesizedExpression) {
     return _expressionReferencesVariable(expr.expression, variable);
   }
   if (expr is MethodInvocation && _isFutureCombinator(expr)) {
-    for (final arg in expr.argumentList.arguments) {
-      final argExpr = arg.argumentExpression;
-      if (argExpr is ListLiteral) {
-        for (final el in argExpr.elements) {
-          if (el is Expression && _expressionReferencesVariable(el, variable)) {
-            return true;
-          }
-        }
+    return _combinatorReferencesVariable(expr, variable);
+  }
+  return false;
+}
+
+/// Whether a `Future.wait`/`Future.any` call's list arguments include [variable].
+bool _combinatorReferencesVariable(
+  /// The `Future.wait` or `Future.any` invocation.
+  MethodInvocation call,
+
+  /// Local `Future` variable element to match.
+  LocalVariableElement variable,
+) {
+  for (final arg in call.argumentList.arguments) {
+    final argExpr = arg.argumentExpression;
+    if (argExpr is! ListLiteral) continue;
+    for (final el in argExpr.elements) {
+      if (el is Expression && _expressionReferencesVariable(el, variable)) {
+        return true;
       }
     }
   }
@@ -107,14 +125,20 @@ bool _expressionReferencesVariable(
 }
 
 /// Whether [call] is `Future.wait(...)` or `Future.any(...)`.
-bool _isFutureCombinator(MethodInvocation call) {
+bool _isFutureCombinator(
+  /// Candidate method invocation.
+  MethodInvocation call,
+) {
   final el = call.methodName.element;
   return el?.library?.uri.toString() == 'dart:async' &&
       (el?.name == 'wait' || el?.name == 'any');
 }
 
 /// Whether [expr] is a call to `dart:async`'s `unawaited(...)`.
-bool _isExplicitlyUnawaitedCall(Expression expr) {
+bool _isExplicitlyUnawaitedCall(
+  /// Candidate invocation expression.
+  Expression expr,
+) {
   if (expr is! MethodInvocation) return false;
   final el = expr.methodName.element;
   return el?.name == 'unawaited' && el?.library?.uri.toString() == 'dart:async';
@@ -147,7 +171,12 @@ List<Statement> followingStatements(Expression expr) {
 /// fields, property accessors, and method-call receivers) touched by [node].
 Set<Element> referencedStateElements(AstNode node) {
   final out = <Element>{};
-  void walk(AstNode current) {
+
+  /// Recursively records state-element identifiers inside [current].
+  void walk(
+    /// Current AST node being inspected.
+    AstNode current,
+  ) {
     if (current is SimpleIdentifier) {
       final el = current.element;
       if (el is LocalVariableElement ||
@@ -195,7 +224,11 @@ void walkSameFunctionScope(
   AstNode? ownFunctionExpression,
   void Function(AstNode node) visit,
 ) {
-  void walk(AstNode node) {
+  /// Recursively visits [node] unless it starts a nested function.
+  void walk(
+    /// Current AST node being traversed.
+    AstNode node,
+  ) {
     visit(node);
     if (node != root &&
         node != ownFunctionExpression &&
@@ -212,4 +245,33 @@ void walkSameFunctionScope(
   }
 
   walk(root);
+}
+
+/// Predicate selecting AST nodes to record inside a function body.
+typedef AstNodePredicate = bool Function(
+  /// Candidate AST node in the function body.
+  AstNode node,
+);
+
+/// Walks [body] (stopping at nested function boundaries) and returns every
+/// node matching [matches].
+List<AstNode> collectNodesInBody(
+  /// Function body to scan.
+  AstNode body,
+
+  /// Owning declaration or expression node.
+  AstNode owner,
+
+  /// Predicate identifying reported occurrences.
+  AstNodePredicate matches,
+) {
+  final ownFn = owner is FunctionDeclaration ? owner.functionExpression : null;
+  final occurrences = <AstNode>[];
+  walkSameFunctionScope(body, ownFn, (
+    /// Candidate AST node in the function body.
+    AstNode node,
+  ) {
+    if (matches(node)) occurrences.add(node);
+  });
+  return occurrences;
 }

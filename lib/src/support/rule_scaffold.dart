@@ -160,6 +160,52 @@ void walkAstNodes(
   }
 }
 
+/// Callback testing whether a comment token's lexeme counts toward a
+/// file-level comment gate.
+typedef CommentPredicate = bool Function(
+  /// Raw lexeme of the comment token.
+  String lexeme,
+);
+
+/// Walks every comment token in [unit] (including trailing comments on EOF),
+/// counts those matching [matches], and reports at the first code token (or
+/// the first matching comment in a comments-only file) when count exceeds
+/// `visitor.limit`.
+void scanUnitComments(
+  /// The unit visitor supplying rule, limit, and context.
+  PqtUnitVisitor visitor,
+
+  /// The compilation unit whose comment tokens are scanned.
+  CompilationUnit unit,
+
+  /// Predicate identifying counted comments.
+  CommentPredicate matches,
+) {
+  var count = 0;
+  Token? anchor;
+  Token? firstMatch;
+  for (Token? token = unit.beginToken; token != null; token = token.next) {
+    Token? comment = token.precedingComments;
+    while (comment is CommentToken) {
+      if (matches(comment.lexeme)) {
+        firstMatch ??= comment;
+        count++;
+      }
+      comment = comment.next;
+    }
+    if (token.type == TokenType.EOF) break;
+    if (token is CommentToken || token.offset < 0) continue;
+    anchor ??= token;
+  }
+  final reportAt = anchor ?? firstMatch;
+  if (count > visitor.limit && reportAt != null) {
+    visitor.rule.reportAtToken(
+      reportAt,
+      arguments: [fileNameFor(visitor.context), count, visitor.limit],
+    );
+  }
+}
+
 /// The message name for the file being analyzed: the visited unit's
 /// basename (the path [fileInScope] scopes by), or `File` when no path
 /// is available.

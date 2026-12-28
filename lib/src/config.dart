@@ -219,14 +219,14 @@ class _Accumulator {
     PqtConfig defaults,
   ) : paths = defaults._data.paths,
       exclude = defaults._data.exclude,
-      checkPrivateDocs = defaults._data.checkPrivateDocs,
-      ignoreBudgetPqtOnly = defaults._data.ignoreBudgetPqtOnly,
-      duplicationLimitPercent = defaults._data.duplicationLimitPercent,
-      duplicationMinTokens = defaults._data.duplicationMinTokens,
       enabled = Map<String, bool>.of(defaults._data.enabled),
       limits = Map<String, int>.of(defaults._data.limits),
       positionalLimits = Map<String, int>.of(defaults._data.positionalLimits),
-      namedLimits = Map<String, int>.of(defaults._data.namedLimits);
+      namedLimits = Map<String, int>.of(defaults._data.namedLimits),
+      checkPrivateDocs = defaults._data.checkPrivateDocs,
+      ignoreBudgetPqtOnly = defaults._data.ignoreBudgetPqtOnly,
+      duplicationLimitPercent = defaults._data.duplicationLimitPercent,
+      duplicationMinTokens = defaults._data.duplicationMinTokens;
 
   /// Freezes the accumulated values into an immutable [PqtConfig].
   PqtConfig build() => PqtConfig._((
@@ -392,6 +392,12 @@ const Set<String> _zeroAllowedGates = <String>{
   'swallowed_errors',
 };
 
+/// Maximum valid value for percentage-based limits (`limit_percent`).
+const num _maxPercent = 100;
+
+/// Maximum valid value for `maintainability_index.limit`.
+const int _maxMaintainabilityIndex = 100;
+
 /// Default ceiling for the duplicated-token share, in percent.
 ///
 /// 5.0% is the strict end of the published typical band: clones research
@@ -556,26 +562,18 @@ void _commitGateValues(
   /// Collector for the parsed values.
   _GateValues values,
 ) {
-  if (values.enabled != null) acc.enabled[gate] = values.enabled!;
-  if (values.limit != null) acc.limits[gate] = values.limit!;
-  if (values.checkPrivate != null) {
-    acc.checkPrivateDocs = values.checkPrivate!;
-  }
-  if (values.percent != null) {
-    acc.duplicationLimitPercent = values.percent!;
-  }
-  if (values.minTokens != null) {
-    acc.duplicationMinTokens = values.minTokens!;
-  }
-  if (values.positionalLimit != null) {
-    acc.positionalLimits[gate] = values.positionalLimit!;
-  }
-  if (values.namedLimit != null) {
-    acc.namedLimits[gate] = values.namedLimit!;
-  }
-  if (values.pqtOnly != null) {
-    acc.ignoreBudgetPqtOnly = values.pqtOnly!;
-  }
+  final enabled = values.enabled;
+  final limit = values.limit;
+  final posLimit = values.positionalLimit;
+  final namedLimit = values.namedLimit;
+  if (enabled != null) acc.enabled[gate] = enabled;
+  if (limit != null) acc.limits[gate] = limit;
+  if (posLimit != null) acc.positionalLimits[gate] = posLimit;
+  if (namedLimit != null) acc.namedLimits[gate] = namedLimit;
+  acc.checkPrivateDocs = values.checkPrivate ?? acc.checkPrivateDocs;
+  acc.ignoreBudgetPqtOnly = values.pqtOnly ?? acc.ignoreBudgetPqtOnly;
+  acc.duplicationLimitPercent = values.percent ?? acc.duplicationLimitPercent;
+  acc.duplicationMinTokens = values.minTokens ?? acc.duplicationMinTokens;
 }
 
 /// Parses one spec entry's value for [gate] into [values]. The spec key
@@ -598,46 +596,75 @@ void _applySpecKey(
 ) {
   switch (specKey) {
     case 'enabled':
-      if (value is! bool) {
-        throw PqtConfigException(
-          'gates.$gate.enabled in $where must be a bool',
-        );
-      }
-      values.enabled = value;
-    case 'limit':
-      values.limit = switch (gate) {
-        'maintainability_index' => _maintainabilityLimit(value, where),
-        _ =>
-          _zeroAllowedGates.contains(gate)
-              ? _nonNegativeInt(value, 'gates.$gate.limit', where)
-              : _positiveInt(value, 'gates.$gate.limit', where),
-      };
+      values.enabled = _requireBool(value, 'gates.$gate.enabled', where);
     case 'check_private':
-      if (value is! bool) {
-        throw PqtConfigException(
-          'gates.$gate.check_private in $where must be a bool',
-        );
-      }
-      values.checkPrivate = value;
+      values.checkPrivate = _requireBool(
+        value,
+        'gates.$gate.check_private',
+        where,
+      );
+    case 'pqt_only':
+      values.pqtOnly = _requireBool(value, 'gates.$gate.pqt_only', where);
     case 'limit_percent':
       values.percent = _percent(value, where);
     case 'min_tokens':
       values.minTokens = _minTokensInt(value, where);
+    case 'limit':
     case 'positional_limit':
-      values.positionalLimit = _zeroAllowedGates.contains(gate)
-          ? _nonNegativeInt(value, 'gates.$gate.positional_limit', where)
-          : _positiveInt(value, 'gates.$gate.positional_limit', where);
     case 'named_limit':
-      values.namedLimit = _zeroAllowedGates.contains(gate)
-          ? _nonNegativeInt(value, 'gates.$gate.named_limit', where)
-          : _positiveInt(value, 'gates.$gate.named_limit', where);
-    case 'pqt_only':
-      if (value is! bool) {
-        throw PqtConfigException(
-          'gates.$gate.pqt_only in $where must be a bool',
-        );
-      }
-      values.pqtOnly = value;
+      _applyLimitKey(gate, specKey, value, where, values);
+  }
+}
+
+/// Validates [value] as a boolean for config key path [key].
+bool _requireBool(
+  /// The raw YAML value.
+  dynamic value,
+
+  /// Key path used in error messages.
+  String key,
+
+  /// Source name used in error messages.
+  String where,
+) {
+  if (value is! bool) {
+    throw PqtConfigException('$key in $where must be a bool');
+  }
+  return value;
+}
+
+/// Validates and stores `limit`, `positional_limit`, or `named_limit`.
+void _applyLimitKey(
+  /// The gate name owning the spec key.
+  String gate,
+
+  /// One of `limit`, `positional_limit`, or `named_limit`.
+  String specKey,
+
+  /// The raw YAML value.
+  dynamic value,
+
+  /// Source name used in error messages.
+  String where,
+
+  /// Collector receiving the parsed integer limit.
+  _GateValues values,
+) {
+  if (specKey == 'limit' && gate == 'maintainability_index') {
+    values.limit = _maintainabilityLimit(value, where);
+    return;
+  }
+  final key = 'gates.$gate.$specKey';
+  final parsed = _zeroAllowedGates.contains(gate)
+      ? _nonNegativeInt(value, key, where)
+      : _positiveInt(value, key, where);
+  switch (specKey) {
+    case 'limit':
+      values.limit = parsed;
+    case 'positional_limit':
+      values.positionalLimit = parsed;
+    case 'named_limit':
+      values.namedLimit = parsed;
   }
 }
 
@@ -717,7 +744,7 @@ num _percent(
       'gates.duplication.limit_percent in $where must be a number',
     );
   }
-  if (value < 0 || value > 100) {
+  if (value < 0 || value > _maxPercent) {
     throw PqtConfigException(
       'gates.duplication.limit_percent in $where must be within [0, 100] '
       '(got $value)',
@@ -742,7 +769,7 @@ int _maintainabilityLimit(
       'integer',
     );
   }
-  if (value > 100) {
+  if (value > _maxMaintainabilityIndex) {
     throw PqtConfigException(
       'gates.maintainability_index.limit in $where must be at most 100 '
       '(the index runs from 0 to 100; got $value)',

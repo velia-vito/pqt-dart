@@ -108,7 +108,10 @@ class DuplicateStore {
 
   /// Drops any loaded entry whose file no longer exists on disk or moved
   /// outside [inScope] (prevents renamed/deleted files from matching).
-  void _pruneDeletedOrOutOfScope(InScopePredicate? inScope) {
+  void _pruneDeletedOrOutOfScope(
+    /// Active scope predicate, or null to check existence only.
+    InScopePredicate? inScope,
+  ) {
     final stalePaths = <String>[
       for (final entry in _entries.values)
         if (!File(entry.path).existsSync() ||
@@ -125,8 +128,13 @@ class DuplicateStore {
   /// their entries so cold and warm runs produce identical results
   /// regardless of analysis order.
   void _scanMissingProjectFiles(
+    /// The k-gram window size in tokens.
     int minTokens,
+
+    /// File path skipped because the caller records it directly.
     String? exceptPath,
+
+    /// Scope predicate selecting project `.dart` files to index.
     InScopePredicate inScope,
   ) {
     final exceptKey = exceptPath == null ? null : _canonicalKey(exceptPath);
@@ -451,10 +459,18 @@ const Set<String> _ignoredDiscoveryDirs = <String>{
 
 /// Recursively lists `.dart` files under [root], skipping build/cache
 /// directories; unreadable directories degrade to empty.
-List<File> _discoverDartFiles(Directory root) {
+List<File> _discoverDartFiles(
+  /// Project root directory to scan recursively.
+  Directory root,
+) {
   final found = <File>[];
   if (!root.existsSync()) return found;
-  void walk(Directory dir) {
+
+  /// Walks [dir] adding `.dart` files into [found].
+  void walk(
+    /// Directory currently being enumerated.
+    Directory dir,
+  ) {
     List<FileSystemEntity> children;
     try {
       children = dir.listSync(followLinks: false);
@@ -586,19 +602,26 @@ String _canonicalKey(
   return Platform.isWindows ? canonical.toLowerCase() : canonical;
 }
 
+/// Bit width retained when formatting cache entry file names.
+const int _pathHashBits = 63;
+
+/// Hexadecimal radix for cache entry file names.
+const int _hexRadix = 16;
+
+/// Zero-padded hex width for cache entry file names.
+const int _pathHashHexWidth = 16;
+
 /// Hash-based entry file name: safe for paths with spaces, unicode, `#`
-/// and friends (PLAN section 7). The entry's real path lives inside the
-/// JSON. 63 bits (16 hex digits): a collision would overwrite one
-/// entry with another — astronomically unlikely and self-healing
-/// (both files re-record when next analyzed).
+/// and friends. The entry's real path lives inside the JSON. 63 bits
+/// (16 hex digits) — self-healing if a file ever needs re-recording.
 String _pathHash(
   /// File path to canonicalize and hash.
   String path,
 ) =>
     stableHash(_canonicalKey(path))
-        .toUnsigned(63)
-        .toRadixString(16)
-        .padLeft(16, '0');
+        .toUnsigned(_pathHashBits)
+        .toRadixString(_hexRadix)
+        .padLeft(_pathHashHexWidth, '0');
 
 /// Last modified time of [path] in epoch ms; null if stat failed.
 int? _mtimeMs(

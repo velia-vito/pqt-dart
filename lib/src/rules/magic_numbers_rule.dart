@@ -41,25 +41,34 @@ class MagicNumbersRule extends PqtFunctionRule {
 const Set<int> _trivialInts = <int>{-1, 0, 1, 2};
 
 /// Finds non-trivial unnamed numeric literals inside [shape]'s body.
-void _checkMagicNumbers(FunctionGate gate, FunctionShape shape) {
+void _checkMagicNumbers(
+  /// Active gate state.
+  FunctionGate gate,
+
+  /// Measured function shape.
+  FunctionShape shape,
+) {
   final body = shape.body;
   if (body == null) return;
-  final ownFn = shape.owner is FunctionDeclaration
-      ? (shape.owner as FunctionDeclaration).functionExpression
-      : null;
-  final occurrences = <AstNode>[];
-  walkSameFunctionScope(body, ownFn, (node) {
-    if (node is! IntegerLiteral && node is! DoubleLiteral) return;
-    if (_isTrivialLiteral(node)) return;
-    if (_isAllowedNumericContext(node)) return;
-    occurrences.add(node);
-  });
+  final occurrences = collectNodesInBody(body, shape.owner, _isMagicNumber);
   reportFunctionOccurrences(gate, shape, occurrences);
+}
+
+/// Whether [node] is a non-trivial numeric literal outside an exempt context.
+bool _isMagicNumber(
+  /// Candidate AST node.
+  AstNode node,
+) {
+  if (node is! IntegerLiteral && node is! DoubleLiteral) return false;
+  return !_isTrivialLiteral(node) && !_isAllowedNumericContext(node);
 }
 
 /// Whether [node] is a trivial numeric constant (`-1`, `0`, `1`, `2`, `0.0`,
 /// `1.0`, `-1.0`).
-bool _isTrivialLiteral(AstNode node) {
+bool _isTrivialLiteral(
+  /// Numeric literal node to classify.
+  AstNode node,
+) {
   final negated =
       node.parent is PrefixExpression &&
       (node.parent as PrefixExpression).operator.type == TokenType.MINUS;
@@ -75,29 +84,37 @@ bool _isTrivialLiteral(AstNode node) {
   return true;
 }
 
+/// Whether [node] sits directly inside a `const` or `final` declaration.
+bool _isConstOrFinalInitializer(
+  /// Numeric literal or its enclosing unary negation.
+  AstNode node,
+) {
+  final target = node.parent is PrefixExpression ? node.parent! : node;
+  final decl = target.parent;
+  if (decl is! VariableDeclaration) return false;
+  final list = decl.parent;
+  return list is VariableDeclarationList && (list.isConst || list.isFinal);
+}
+
+/// Whether [ancestor] establishes an exempt constant/declaration context.
+bool _isExemptAncestor(
+  /// Ancestor AST node between the literal and the function body.
+  AstNode ancestor,
+) => switch (ancestor) {
+  Annotation() || EnumConstantDeclaration() || FormalParameter() => true,
+  InstanceCreationExpression(:final isConst) => isConst,
+  TypedLiteral(:final isConst) => isConst,
+  _ => false,
+};
+
 /// Whether [node] sits in a named-constant or exempt declaration context.
-bool _isAllowedNumericContext(AstNode node) {
-  final parent = node.parent;
-  if (parent is VariableDeclaration &&
-      parent.parent is VariableDeclarationList) {
-    final list = parent.parent as VariableDeclarationList;
-    if (list.isConst || list.isFinal) return true;
-  }
-  if (parent is PrefixExpression && parent.parent is VariableDeclaration) {
-    final v = parent.parent as VariableDeclaration;
-    if (v.parent is VariableDeclarationList) {
-      final list = v.parent as VariableDeclarationList;
-      if (list.isConst || list.isFinal) return true;
-    }
-  }
+bool _isAllowedNumericContext(
+  /// Numeric literal node to inspect.
+  AstNode node,
+) {
+  if (_isConstOrFinalInitializer(node)) return true;
   for (AstNode? cur = node.parent; cur != null; cur = cur.parent) {
-    if (cur is Annotation ||
-        cur is EnumConstantDeclaration ||
-        cur is FormalParameter) {
-      return true;
-    }
-    if (cur is InstanceCreationExpression && cur.isConst) return true;
-    if (cur is TypedLiteral && cur.isConst) return true;
+    if (_isExemptAncestor(cur)) return true;
     if (cur is FunctionBody) return false;
   }
   return false;

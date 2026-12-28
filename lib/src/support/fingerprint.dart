@@ -146,8 +146,10 @@ List<int> computeGrams(List<SourceToken> tokens, int k) {
 }
 
 /// Normalized key for [token] used in fingerprinting and uniformity checks.
-String _normalizedLexeme(SourceToken token) =>
-    token.isIdentifier ? _identifierPlaceholder : token.lexeme;
+String _normalizedLexeme(
+  /// Token whose normalized fingerprint key is computed.
+  SourceToken token,
+) => token.isIdentifier ? _identifierPlaceholder : token.lexeme;
 
 /// Maximum repeating cycle length treated as a uniform boilerplate window
 /// (e.g. `enumValue,` = 2, `final String x;` = 4, `required this.x,` = 5).
@@ -202,10 +204,18 @@ int _tokenFingerprintHash(
   SourceToken token,
 ) => stableHash(_normalizedLexeme(token));
 
+/// Shift offset of the most significant byte in a 64-bit integer.
+const int _topByteShift = 56;
+
+/// Bit width of one folded byte.
+const int _bitsPerByte = 8;
+
+/// Bitmask extracting a single byte.
+const int _byteMask = 0xff;
+
 /// FNV-1a fold of the k-token window beginning at [start]: each token's
 /// pre-hashed value is folded as 8-byte big-endian values, so token
-/// boundaries stay unambiguous (no separator injection) and the fold is
-/// collision-safe at 64 bits (PLAN section 7 performance budget).
+/// boundaries stay unambiguous and collision-safe at 64 bits.
 int _foldWindow(
   /// The pre-hashed token values to fold.
   List<int> tokenHashes,
@@ -218,8 +228,8 @@ int _foldWindow(
 ) {
   var hash = _fnvBasis;
   for (var j = start; j < start + k; j++) {
-    for (var shift = 56; shift >= 0; shift -= 8) {
-      hash = (hash ^ ((tokenHashes[j] >> shift) & 0xff)) * _fnvPrime;
+    for (var shift = _topByteShift; shift >= 0; shift -= _bitsPerByte) {
+      hash = (hash ^ ((tokenHashes[j] >> shift) & _byteMask)) * _fnvPrime;
     }
   }
   return hash;

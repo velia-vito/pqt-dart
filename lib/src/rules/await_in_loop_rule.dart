@@ -146,7 +146,16 @@ bool _isInsideLoop(
 /// Whether [awaitNode] sits in a loop header part that executes only once
 /// before iteration begins (`for (final x in await load())` iterable or a
 /// C-style `for`'s initializer).
-bool _isOncePerLoopHeader(AstNode loop, AstNode child, AstNode awaitNode) {
+bool _isOncePerLoopHeader(
+  /// Enclosing `for` statement or collection `for` element.
+  AstNode loop,
+
+  /// Direct child of [loop] leading down to [awaitNode].
+  AstNode child,
+
+  /// The `await` expression being classified.
+  AstNode awaitNode,
+) {
   ForLoopParts? parts;
   if (loop is ForStatement) {
     parts = loop.forLoopParts;
@@ -168,7 +177,13 @@ bool _isOncePerLoopHeader(AstNode loop, AstNode child, AstNode awaitNode) {
 }
 
 /// Whether [node] is [ancestor] itself or contained inside it.
-bool _isDescendantOrSelf(AstNode node, AstNode ancestor) {
+bool _isDescendantOrSelf(
+  /// Starting AST node.
+  AstNode node,
+
+  /// Candidate ancestor node.
+  AstNode ancestor,
+) {
   for (AstNode? current = node; current != null; current = current.parent) {
     if (current == ancestor) return true;
   }

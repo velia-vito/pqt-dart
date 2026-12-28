@@ -1,4 +1,3 @@
-import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
@@ -37,15 +36,15 @@ class SyncInAsyncRule extends PqtFunctionRule {
 }
 
 /// Finds blocking sync `dart:io` calls inside an async function body.
-void _checkSyncInAsync(FunctionGate gate, FunctionShape shape) {
+void _checkSyncInAsync(
+  /// Active gate state.
+  FunctionGate gate,
+
+  /// Measured function shape.
+  FunctionShape shape,
+) {
   final body = shape.body;
   if (!isAsyncBody(body)) return;
-  final ownFn = shape.owner is FunctionDeclaration
-      ? (shape.owner as FunctionDeclaration).functionExpression
-      : null;
-  final occurrences = <AstNode>[];
-  walkSameFunctionScope(body!, ownFn, (node) {
-    if (isSyncIoCall(node)) occurrences.add(node);
-  });
+  final occurrences = collectNodesInBody(body!, shape.owner, isSyncIoCall);
   reportFunctionOccurrences(gate, shape, occurrences);
 }

@@ -300,7 +300,10 @@ void _checkParameter(
 /// Whether [param] belongs to an inline closure/lambda, an inline
 /// function type (`typedef` / callback signature), or an `@override`
 /// method whose signature is inherited from a supertype.
-bool _isExemptInlineOrOverrideParameter(AnnotatedNode param) {
+bool _isExemptInlineOrOverrideParameter(
+  /// Formal parameter node being checked.
+  AnnotatedNode param,
+) {
   final list = param.parent;
   if (list is! FormalParameterList) return false;
   final owner = list.parent;

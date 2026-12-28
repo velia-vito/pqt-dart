@@ -111,25 +111,24 @@ int _countComponents(
 
 /// Unions [callerIndex] with every own instance method invoked in [method].
 void _linkMethodCalls(
+  /// Method whose subtree is scanned for intra-class calls.
   MethodDeclaration method,
+
+  /// Index of [method] in the union-find array.
   int callerIndex,
+
+  /// Lookup from own [MethodElement] to union-find index.
   Map<MethodElement, int> methodIndex,
+
+  /// Union-find parent array.
   List<int> parent,
 ) {
-  void walk(AstNode node) {
-    if (node is MethodInvocation) {
-      final target = node.methodName.element;
-      if (target is MethodElement) {
-        final calleeIndex = methodIndex[target];
-        if (calleeIndex != null) _union(parent, callerIndex, calleeIndex);
-      }
-    } else if (node is SimpleIdentifier) {
-      final target = node.element;
-      if (target is MethodElement) {
-        final calleeIndex = methodIndex[target];
-        if (calleeIndex != null) _union(parent, callerIndex, calleeIndex);
-      }
-    }
+  /// Walks [node] uniting [callerIndex] with any called own method.
+  void walk(
+    /// Current AST node being inspected.
+    AstNode node,
+  ) {
+    _linkNodeCall(node, callerIndex, methodIndex, parent);
     if (node != method && isClassLikeDeclaration(node)) return;
     for (final child in node.childEntities.whereType<AstNode>()) {
       walk(child);
@@ -137,6 +136,30 @@ void _linkMethodCalls(
   }
 
   walk(method);
+}
+
+/// Unions [callerIndex] with [node]'s target if it is an own instance method.
+void _linkNodeCall(
+  /// Candidate AST node (method invocation or tear-off identifier).
+  AstNode node,
+
+  /// Index of the calling method.
+  int callerIndex,
+
+  /// Lookup from own [MethodElement] to union-find index.
+  Map<MethodElement, int> methodIndex,
+
+  /// Union-find parent array.
+  List<int> parent,
+) {
+  final target = switch (node) {
+    MethodInvocation() => node.methodName.element,
+    SimpleIdentifier() => node.element,
+    _ => null,
+  };
+  if (target is! MethodElement) return;
+  final calleeIndex = methodIndex[target];
+  if (calleeIndex != null) _union(parent, callerIndex, calleeIndex);
 }
 
 /// Collects names of [own]'s instance fields accessed inside [method].

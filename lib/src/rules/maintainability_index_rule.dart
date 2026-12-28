@@ -84,6 +84,24 @@ void _checkMaintainability(
   }
 }
 
+/// Coleman et al. original raw Maintainability Index intercept.
+const double _miMaxRaw = 171;
+
+/// Halstead volume weight in the Coleman Maintainability Index formula.
+const double _miVolumeWeight = 5.2;
+
+/// Cyclomatic complexity weight in the Coleman Maintainability Index formula.
+const double _miComplexityWeight = 0.23;
+
+/// Source-line weight in the Coleman Maintainability Index formula.
+const double _miSlocWeight = 16.2;
+
+/// Upper bound of the normalized Maintainability Index scale.
+const double _miScaleMax = 100;
+
+/// Lower bound of the normalized Maintainability Index scale.
+const double _miScaleMin = 0;
+
 /// The community-normalized Coleman-style index, clamped to 0..100.
 double _maintainabilityIndex(
   /// Halstead volume of the measured body.
@@ -96,12 +114,12 @@ double _maintainabilityIndex(
   int sloc,
 ) {
   final raw =
-      171 -
-      5.2 * math.log(volume) -
-      0.23 * complexity -
-      16.2 * math.log(sloc + 1);
-  final normalized = raw * 100 / 171;
-  if (normalized < 0) return 0;
-  if (normalized > 100) return 100;
+      _miMaxRaw -
+      _miVolumeWeight * math.log(volume) -
+      _miComplexityWeight * complexity -
+      _miSlocWeight * math.log(sloc + 1);
+  final normalized = raw * _miScaleMax / _miMaxRaw;
+  if (normalized < _miScaleMin) return _miScaleMin;
+  if (normalized > _miScaleMax) return _miScaleMax;
   return normalized;
 }
