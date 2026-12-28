@@ -14,16 +14,16 @@ final ys = [4, 5, 6];
 Future<void> work(int n) async {}
 
 // pqt_await_in_loop: firstAwaits fires; secondAwaits is suppressed by the
-// ignore comment (the suppression proof).
+// ignore comment placed directly above the reported await expression.
 Future<void> firstAwaits() async {
   for (final i in xs) {
     await work(i);
   }
 }
 
-// ignore: pqt_dart/pqt_await_in_loop
 Future<void> secondAwaits() async {
   for (final i in ys) {
+    // ignore: pqt_dart/pqt_await_in_loop
     await work(i);
   }
 }

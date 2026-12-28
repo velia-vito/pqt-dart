@@ -3,3 +3,10 @@
 plugins:
   pqt_dart:
     path: ../../
+
+# Inline configuration using the `pqt_dart:` section (same schema as
+# pqt_dart.yaml). All gates remain at product defaults.
+pqt_dart:
+  paths:
+    - lib
+
