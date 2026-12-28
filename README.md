@@ -96,6 +96,13 @@ measured independently.
 
 Options: `enabled`, `limit`.
 
+```yaml
+gates:
+  cognitive:
+    enabled: true
+    limit: 15
+```
+
 Rationale: G. Ann Campbell (the metric's author) chose 15 empirically —
 she borrowed McCabe's 10, found it "noisy" in practice, and landed on 15
 (25 for C/C++, where pointer arithmetic inflates scores). See the SonarSource
@@ -111,6 +118,13 @@ dot shorthand, and extension `on` type, with `dart:core` types excluded
 toward the enclosing declaration.
 
 Options: `enabled`, `limit`.
+
+```yaml
+gates:
+  coupling:
+    enabled: true
+    limit: 10
+```
 
 Rationale: Microsoft's code-metrics documentation for S2010 (class
 coupling) quotes the published optimum "CBO = 9" [3]; 10 is the nearest
@@ -129,6 +143,13 @@ functions measure independently.
 
 Options: `enabled`, `limit`.
 
+```yaml
+gates:
+  cyclomatic_complexity:
+    enabled: true
+    limit: 10
+```
+
 Rationale: McCabe's original 1976 measure [4]; the NASA/PROMISE and ICAI
 2026 tables both use 10 — the strict end of the published 10–20 spread
 [5]. JetBrains' own guidance calls the threshold subjective and
@@ -143,6 +164,13 @@ gating it would demand an API change the override cannot make alone. Every
 function expression is measured on its own parameters, wherever it appears.
 
 Options: `enabled`, `limit`.
+
+```yaml
+gates:
+  argument_count:
+    enabled: true
+    limit: 5
+```
 
 Rationale: the ICAI 2026 threshold table gives 5 as the general
 argument-count threshold (student projects use a stricter 4) [5]. Rice et
@@ -162,6 +190,13 @@ functions measure independently.
 
 Options: `enabled`, `limit`.
 
+```yaml
+gates:
+  statement_count:
+    enabled: true
+    limit: 40
+```
+
 Honest note: no published per-function statement standard exists. The
 nearest anchor is ESLint's `max-statements`, default 10 [9]. 40 is a
 deliberately loose pathology alarm — "this function is doing too much,"
@@ -179,6 +214,13 @@ enclosing function.
 
 Options: `enabled`, `limit`.
 
+```yaml
+gates:
+  halstead_volume:
+    enabled: true
+    limit: 1000
+```
+
 Rationale: NASA's GSFC error-projection studies treat Halstead volume
 above its critical level as the error-prone regime [10]; NASA's ISM
 threshold tables place the volume bound around ≈1170. 1000 sits just below
@@ -195,6 +237,13 @@ invocations (initializer lists) are never measured.
 
 Options: `enabled`, `limit`.
 
+```yaml
+gates:
+  call_nesting:
+    enabled: true
+    limit: 4
+```
+
 Rationale: the Linux kernel coding style caps nesting at 3 levels —
 stricter than this gate [11]; Zolo and common lint defaults sit at 4
 [12]. 4 is the loose published default; the kernel number shows the
@@ -210,6 +259,13 @@ loops. `try`/`catch`/`finally` are transparent. Closures fold into the
 enclosing named function; nested named functions restart the depth.
 
 Options: `enabled`, `limit`.
+
+```yaml
+gates:
+  nesting:
+    enabled: true
+    limit: 4
+```
 
 Rationale: ESLint's `max-depth` defaults to 4 [13]; Zolo publishes 4 as
 its default within a 3–5 band [12]. Torvalds' style guide is stricter at 3
@@ -236,6 +292,13 @@ declaration does not break adjacency.
 
 Options: `enabled`, `check_private`.
 
+```yaml
+gates:
+  doc_comment:
+    enabled: true
+    check_private: true
+```
+
 Honest note: no external standard prescribes documenting private code —
 this is a deliberate house rule, and the strictest setting. The delegated
 public-API checks (`public_member_api_docs`, `slash_for_doc_comments`) are
@@ -249,6 +312,13 @@ token chain never contains comment tokens); a `//` inside a string is string
 content and its lines count.
 
 Options: `enabled`, `limit`.
+
+```yaml
+gates:
+  sloc:
+    enabled: true
+    limit: 1000
+```
 
 Honest note: 1000 is a monster-file tripwire, not a style target — no
 published standard endorses it. Stricter defaults exist: oxlint's
@@ -271,6 +341,13 @@ tokenization — single source of truth), S is lines of code. Clamped to
 
 Options: `enabled`, `limit` (bounded 1..100).
 
+```yaml
+gates:
+  maintainability_index:
+    enabled: true
+    limit: 40
+```
+
 Rationale: Coleman et al. (IEEE Computer 1994) define the 0–171 scale with
 quality bands at 85 and 65 [15][16]. Rescaled onto the 0–100 community
 formula those bands land at ≈50 (green) and ≈38 (yellow floor); Microsoft's
@@ -292,6 +369,13 @@ interfaces carry no cohesion signal.
 
 Options: `enabled`, `limit`.
 
+```yaml
+gates:
+  class_cohesion:
+    enabled: true
+    limit: 2
+```
+
 Rationale: Hitz & Montazeri's graph-theoretic LCOM4 [18] is the measuring
 stick; the ICAI 2026 table gives 1 as the general threshold (4 for student
 projects) [5]. 2 is the pragmatic middle: it fires once a class has split
@@ -309,6 +393,13 @@ once. Documented limitation: getters read through property syntax
 
 Options: `enabled`, `limit`.
 
+```yaml
+gates:
+  response_for_class:
+    enabled: true
+    limit: 50
+```
+
 Rationale: the C&K 1994 definition [19]; Embold's component-level default
 is 50 [20]; DCM's is a stricter 40 [21]. Both published tools bracket the
 default; 50 is the looser published anchor.
@@ -321,6 +412,13 @@ through the field's type; containers (`List<bool>`) and function types do
 not. `@override` members are exempt (signature dictated by the supertype).
 
 Options: `enabled`, `limit`.
+
+```yaml
+gates:
+  flag_arguments:
+    enabled: true
+    limit: 1
+```
 
 Rationale: Fowler's "Flag Argument" is qualitative — boolean parameters
 hide two code paths behind one call site [22]; the Dart lint
@@ -339,6 +437,13 @@ count. Reported once per file, at the first code token.
 
 Options: `enabled`, `limit`.
 
+```yaml
+gates:
+  debt_markers:
+    enabled: true
+    limit: 10
+```
+
 Honest note: no canonical per-file cap exists in the literature. The
 calibration is empirical: the worst observed real-world file density is
 ≈9 markers (a large Microsoft test-suite file [24]); the default 10 leaves
@@ -355,6 +460,13 @@ another loop.
 
 Options: `enabled`, `limit`.
 
+```yaml
+gates:
+  await_in_loop:
+    enabled: true
+    limit: 0
+```
+
 Rationale: qualitative — awaiting independent operations one after another
 serializes their latencies; starting them all and awaiting together overlaps
 them (the canonical Dart performance guidance [25]). No numeric standard
@@ -370,6 +482,13 @@ closure counts only when that closure is lexically invoked). Usage is
 resolution-based, so deferred uses inside nested closures count.
 
 Options: `enabled`, `limit`.
+
+```yaml
+gates:
+  swallowed_errors:
+    enabled: true
+    limit: 0
+```
 
 Rationale: the Dart lint `empty_catches` and clang-tidy's
 `bugprone-empty-catch` both flag empty catches [23][26]; the rule extends
@@ -388,6 +507,14 @@ token, with the duplicated regions grouped by their containing functions.
 
 Options: `enabled`, `limit_percent` (num 0..100), `min_tokens` (int ≥ 2).
 
+```yaml
+gates:
+  duplication:
+    enabled: true
+    limit_percent: 5.0
+    min_tokens: 50
+```
+
 Rationale: clone research reports typical duplicated shares of 5–15% for
 real systems (Roy & Cordy's clone literature surveys [27][28]); 5.0% is the
 strict end of that band — appropriate for a gate rather than a survey.
@@ -401,6 +528,8 @@ Not a quality gate: unusable `pqt_dart.yaml` or `analysis_options.yaml`
 unknown keys) surfaces here as exactly ONE warning per analysis run,
 because plugins cannot print. A missing config file is normal and stays
 quiet.
+
+Options: none (always on; not configurable under `gates:`).
 
 ## Configuration
 
