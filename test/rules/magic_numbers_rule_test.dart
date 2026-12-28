@@ -1,0 +1,43 @@
+import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
+import 'package:pqt_dart/src/rules/magic_numbers_rule.dart';
+import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+void main() {
+  defineReflectiveSuite(() {
+    defineReflectiveTests(MagicNumbersRuleTest);
+  });
+}
+
+@reflectiveTest
+class MagicNumbersRuleTest extends AnalysisRuleTest {
+  @override
+  void setUp() {
+    rule = MagicNumbersRule();
+    super.setUp();
+  }
+
+  void test_magic_number_in_expression_fires() async {
+    final source = '''
+int scale(int x) => x * 42;
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('42'), '42'.length),
+    ]);
+  }
+
+  void test_trivial_literals_are_clean() async {
+    await assertNoDiagnostics('''
+int f(int x) => (x + 1) * 2 - 0 + (-1);
+''');
+  }
+
+  void test_named_final_and_const_literals_are_clean() async {
+    await assertNoDiagnostics('''
+int f(int x) {
+  const factor = 42;
+  final bonus = 7;
+  return x * factor + bonus;
+}
+''');
+  }
+}

@@ -17,6 +17,9 @@ void main() {
       expect(c.limit('response_for_class'), 50);
       expect(c.limit('flag_arguments'), 1);
       expect(c.limit('debt_markers'), 10);
+      expect(c.limit('ignore_budget'), 0);
+      expect(c.ignoreBudgetPqtOnly, isTrue);
+      expect(c.limit('magic_numbers'), 0);
       expect(c.limit('await_in_loop'), 0);
       expect(c.limit('sync_in_async'), 0);
       expect(c.limit('unawaited_dependency'), 0);
@@ -71,6 +74,8 @@ void main() {
         'response_for_class',
         'flag_arguments',
         'debt_markers',
+        'ignore_budget',
+        'magic_numbers',
         'await_in_loop',
         'sync_in_async',
         'unawaited_dependency',

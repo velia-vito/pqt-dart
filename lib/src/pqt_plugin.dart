@@ -16,6 +16,8 @@ import 'rules/doc_comment_rule.dart';
 import 'rules/duplication_rule.dart';
 import 'rules/flag_arguments_rule.dart';
 import 'rules/halstead_volume_rule.dart';
+import 'rules/ignore_budget_rule.dart';
+import 'rules/magic_numbers_rule.dart';
 import 'rules/maintainability_index_rule.dart';
 import 'rules/nesting_rule.dart';
 import 'rules/response_for_class_rule.dart';
@@ -66,6 +68,8 @@ const List<String> _hygieneGates = <String>[
   'debt_markers',
   'doc_comment',
   'flag_arguments',
+  'ignore_budget',
+  'magic_numbers',
   'swallowed_errors',
 ];
 
@@ -128,6 +132,8 @@ AbstractAnalysisRule _hygieneRule(
   'debt_markers' => DebtMarkersRule(),
   'doc_comment' => DocCommentRule(),
   'flag_arguments' => FlagArgumentsRule(),
+  'ignore_budget' => IgnoreBudgetRule(),
+  'magic_numbers' => MagicNumbersRule(),
   'swallowed_errors' => SwallowedErrorsRule(),
   _ => throw ArgumentError.value(gate, 'gate', 'unknown hygiene gate'),
 };

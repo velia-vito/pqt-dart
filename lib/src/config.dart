@@ -72,6 +72,8 @@ class PqtConfig {
     'response_for_class',
     'flag_arguments',
     'debt_markers',
+    'ignore_budget',
+    'magic_numbers',
     'await_in_loop',
     'sync_in_async',
     'unawaited_dependency',
@@ -106,6 +108,7 @@ class PqtConfig {
       checkPrivateDocs: true,
       duplicationLimitPercent: _defaultDuplicationLimitPercent,
       duplicationMinTokens: _defaultDuplicationMinTokens,
+      ignoreBudgetPqtOnly: true,
       positionalLimits: const <String, int>{},
       namedLimits: const <String, int>{},
     ));
@@ -158,6 +161,9 @@ class PqtConfig {
   /// Whether private/local named functions require doc comments.
   bool get checkPrivateDocs => _data.checkPrivateDocs;
 
+  /// Whether `ignore_budget` counts only `pqt_dart` suppressions.
+  bool get ignoreBudgetPqtOnly => _data.ignoreBudgetPqtOnly;
+
   /// Optional positional-parameter limit override for [gate]
   /// (`argument_count` or `flag_arguments`).
   int? positionalLimit(String gate) {
@@ -185,6 +191,9 @@ class _Accumulator {
   /// Whether private/local named functions require doc comments.
   bool checkPrivateDocs;
 
+  /// Whether `ignore_budget` counts only `pqt_dart` suppressions.
+  bool ignoreBudgetPqtOnly;
+
   /// Duplicated-token share ceiling (percent).
   num duplicationLimitPercent;
 
@@ -211,6 +220,7 @@ class _Accumulator {
   ) : paths = defaults._data.paths,
       exclude = defaults._data.exclude,
       checkPrivateDocs = defaults._data.checkPrivateDocs,
+      ignoreBudgetPqtOnly = defaults._data.ignoreBudgetPqtOnly,
       duplicationLimitPercent = defaults._data.duplicationLimitPercent,
       duplicationMinTokens = defaults._data.duplicationMinTokens,
       enabled = Map<String, bool>.of(defaults._data.enabled),
@@ -225,6 +235,7 @@ class _Accumulator {
     enabled: enabled,
     limits: limits,
     checkPrivateDocs: checkPrivateDocs,
+    ignoreBudgetPqtOnly: ignoreBudgetPqtOnly,
     duplicationLimitPercent: duplicationLimitPercent,
     duplicationMinTokens: duplicationMinTokens,
     positionalLimits: positionalLimits,
@@ -254,6 +265,9 @@ class _GateValues {
 
   /// Validated `named_limit` value (null = key absent).
   int? namedLimit;
+
+  /// Validated `pqt_only` value for `ignore_budget` (null = key absent).
+  bool? pqtOnly;
 }
 
 /// Normalized config parts stored as-is by [PqtConfig._]: callers pass
@@ -266,6 +280,7 @@ typedef _ConfigParts = ({
   Map<String, bool> enabled,
   Map<String, int> limits,
   bool checkPrivateDocs,
+  bool ignoreBudgetPqtOnly,
   num duplicationLimitPercent,
   int duplicationMinTokens,
   Map<String, int> positionalLimits,
@@ -349,6 +364,10 @@ const Map<String, int> _defaultLimits = <String, int>{
   'response_for_class': 50,
   'flag_arguments': 1,
   'debt_markers': 10,
+  // Zero-allowed: discourage inline suppressions (pqt_only: true by default).
+  'ignore_budget': 0,
+  // Zero-allowed: flag unnamed non-trivial numeric literals inside functions.
+  'magic_numbers': 0,
   'await_in_loop': 0,
   // Zero-allowed: blocking sync dart:io inside async blocks the event loop.
   'sync_in_async': 0,
@@ -364,6 +383,8 @@ const Set<String> _zeroAllowedGates = <String>{
   'await_in_loop',
   'sync_in_async',
   'unawaited_dependency',
+  'ignore_budget',
+  'magic_numbers',
   'flag_arguments',
   'swallowed_errors',
 };
@@ -390,6 +411,7 @@ const List<String> _numericSpecKeys = <String>['enabled', 'limit'];
 const Map<String, List<String>> _gateAllowedKeys = <String, List<String>>{
   'doc_comment': <String>['enabled', 'check_private'],
   'duplication': <String>['enabled', 'limit_percent', 'min_tokens'],
+  'ignore_budget': <String>['enabled', 'limit', 'pqt_only'],
   'argument_count': <String>[
     'enabled',
     'limit',
@@ -548,6 +570,9 @@ void _commitGateValues(
   if (values.namedLimit != null) {
     acc.namedLimits[gate] = values.namedLimit!;
   }
+  if (values.pqtOnly != null) {
+    acc.ignoreBudgetPqtOnly = values.pqtOnly!;
+  }
 }
 
 /// Parses one spec entry's value for [gate] into [values]. The spec key
@@ -603,6 +628,13 @@ void _applySpecKey(
       values.namedLimit = _zeroAllowedGates.contains(gate)
           ? _nonNegativeInt(value, 'gates.$gate.named_limit', where)
           : _positiveInt(value, 'gates.$gate.named_limit', where);
+    case 'pqt_only':
+      if (value is! bool) {
+        throw PqtConfigException(
+          'gates.$gate.pqt_only in $where must be a bool',
+        );
+      }
+      values.pqtOnly = value;
   }
 }
 
