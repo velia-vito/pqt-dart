@@ -392,9 +392,12 @@ LCOM4 (Hitz & Montazeri 1995) per class-like declaration: the graph's
 nodes are the declaration's own instance methods (getters, setters,
 operators included; statics excluded), two methods are connected when they
 access the SAME real instance field OR when one directly calls/references
-the other, and LCOM4 is the number of connected components. Synthetic
-fields created for explicit getters/setters are filtered out, so extensions
-and stateless classes carry no cohesion signal and are skipped.
+the other (setter calls through an assignment included), and LCOM4 is the
+number of connected components. Members without a body (`external`, abstract)
+cannot touch a field, so they connect their callers but are not components of
+their own. Synthetic fields created for explicit getters/setters are filtered
+out, so extensions and stateless classes carry no cohesion signal and are
+skipped.
 
 Options: `enabled`, `limit`.
 

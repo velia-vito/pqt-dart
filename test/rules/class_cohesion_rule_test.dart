@@ -510,6 +510,121 @@ class Caller {
 ''');
   }
 
+  // A setter call hides behind an assignment: the name on its left has no
+  // element of its own. Plain, compound and increment forms all connect.
+
+  void test_setter_call_edges_connect_components_lcom4() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Player {
+  int _volume = 0;
+
+  int get volume => _volume;
+
+  set volume(int value) {
+    _volume = value;
+  }
+
+  void mute() {
+    volume = 0;
+  }
+
+  void louder() {
+    this.volume += 1;
+  }
+
+  void quieter() {
+    volume--;
+  }
+}
+''');
+  }
+
+  void test_write_only_setter_connects_its_callers() async {
+    // `reset` touches no field; only the setter call joins it to the rest.
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Player {
+  int _volume = 0;
+
+  set volume(int value) {
+    _volume = value;
+  }
+
+  void reset() {
+    volume = 0;
+  }
+}
+''');
+  }
+
+  // Members without a body cannot touch a field: they are no components of
+  // their own, but still connect the methods that call them.
+
+  void test_external_members_are_not_components() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+extension type Store(Object _) {
+  external void open();
+
+  external void close();
+
+  external int get size;
+}
+''');
+  }
+
+  void test_abstract_members_are_not_components() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+abstract class Shape {
+  int x = 0;
+
+  void draw();
+
+  void erase();
+
+  void move() {
+    x++;
+  }
+}
+''');
+  }
+
+  void test_bodiless_member_connects_its_callers() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+abstract class Shape {
+  int x = 0;
+
+  void draw();
+
+  void move() {
+    x++;
+    draw();
+  }
+
+  void refresh() => draw();
+}
+''');
+  }
+
+  void test_methods_with_bodies_still_count_beside_external_ones() async {
+    _useLimit(1);
+    final source = '''
+extension type Store(int id) {
+  external void open();
+
+  int next() => id + 1;
+
+  int away() => 0;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Store'), 'Store'.length),
+    ]);
+  }
+
   void test_getter_call_edge_connects_components_lcom4() async {
     _useLimit(1);
     await assertNoDiagnostics('''

@@ -72,6 +72,10 @@ Set<String> _ownInstanceFields(
 
 /// Counts connected components (true LCOM4) of [methods] joined by shared
 /// [ownFields] accesses OR direct method/getter/setter calls within [own].
+///
+/// Members without a body (`external`, abstract) cannot touch a field, so a
+/// component made only of them says nothing about cohesion and is not
+/// counted. They still connect the methods that call them.
 int _countComponents(
   /// Instance methods of the declaration.
   List<MethodDeclaration> methods,
@@ -106,7 +110,10 @@ int _countComponents(
   for (var i = 0; i < methods.length; i++) {
     _linkMethodCalls(methods[i], i, memberIndex, parent);
   }
-  return <int>{for (var i = 0; i < parent.length; i++) _find(parent, i)}.length;
+  return <int>{
+    for (var i = 0; i < parent.length; i++)
+      if (methods[i].body is! EmptyFunctionBody) _find(parent, i),
+  }.length;
 }
 
 /// Unions [callerIndex] with every own instance member invoked in [method].
@@ -138,9 +145,13 @@ void _linkMethodCalls(
   walk(method);
 }
 
-/// Unions [callerIndex] with [node]'s target if it is an own instance member.
+/// Unions [callerIndex] with [node]'s targets that are own instance members.
+///
+/// The name on the left of an assignment resolves to no element of its own;
+/// the setter it calls is on the enclosing assignment or increment.
 void _linkNodeCall(
-  /// Candidate AST node (method invocation or getter/tear-off identifier).
+  /// Candidate AST node (method invocation, getter/tear-off identifier, or
+  /// assignment).
   AstNode node,
 
   /// Index of the calling method.
@@ -155,6 +166,7 @@ void _linkNodeCall(
   final target = switch (node) {
     MethodInvocation() => node.methodName.element,
     SimpleIdentifier() => node.element,
+    CompoundAssignmentExpression() => node.writeElement,
     _ => null,
   };
   if (target is! ExecutableElement) return;
