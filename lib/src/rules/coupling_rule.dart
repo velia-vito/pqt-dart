@@ -95,8 +95,22 @@ void _addCoupled(
   Set<Element> refs,
 ) {
   if (element == null || element == ownElement) return;
-  if (element.library?.isDartCore == true) return;
+  if (_isCoreElement(element)) return;
   if (_isClassLikeElement(element)) refs.add(element);
+}
+
+/// Whether `dart:core` provides [element], by declaring or re-exporting it.
+///
+/// `Future` and `Stream` are declared in `dart:async`, but every file gets
+/// them from `dart:core`, so they are no more of a dependency than `List`.
+bool _isCoreElement(
+  /// Candidate element.
+  Element element,
+) {
+  final name = element.name;
+  final core = element.library?.typeProvider.objectElement.library;
+  if (name == null || core == null) return false;
+  return core.exportNamespace.get2(name) == element;
 }
 
 /// Whether [element] is a class, enum, mixin, extension, or extension type.

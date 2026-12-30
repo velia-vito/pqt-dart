@@ -118,9 +118,10 @@ value [1][2].
 
 Per class-like declaration, the number of distinct OTHER class-like elements
 it references, via resolved elements: every `NamedType`, instance creation,
-dot shorthand, and extension `on` type, with `dart:core` types excluded
-(`int`, `String`, `List`, …). Member bodies and nested functions count
-toward the enclosing declaration.
+dot shorthand, and extension `on` type, with everything `dart:core` provides
+excluded (`int`, `String`, `List`, …, and the re-exported `Future` and
+`Stream`). Member bodies and nested functions count toward the enclosing
+declaration.
 
 Options: `enabled`, `limit`.
 

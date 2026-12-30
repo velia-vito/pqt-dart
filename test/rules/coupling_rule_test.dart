@@ -201,6 +201,42 @@ class Subject {
 ''');
   }
 
+  // `Future` and `Stream` are declared in dart:async but re-exported by
+  // dart:core, so they are core types too. Other dart: types still count.
+
+  void test_types_reexported_by_core_are_excluded() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Only {}
+
+class Subject {
+  Only? a;
+
+  Future<int>? b;
+
+  Stream<int>? c;
+}
+''');
+  }
+
+  void test_other_sdk_types_still_count() async {
+    _useLimit(1);
+    final source = '''
+import 'dart:async';
+
+class Only {}
+
+class Subject {
+  Only? a;
+
+  Completer<int>? b;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Subject'), 'Subject'.length),
+    ]);
+  }
+
   void test_generic_type_parameters_do_not_count() async {
     _useLimit(1);
     await assertNoDiagnostics('''

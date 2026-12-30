@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `pqt_coupling`: no longer counts `Future` and `Stream`, which `dart:core`
+  re-exports.
 - `pqt_duplication`: full-scope cold discovery, same-session pruning of
   deleted/out-of-scope files, persistence of rescanned entries to disk, and
   skipping uniform repetitive declaration/list windows (fingerprint v3).
