@@ -204,7 +204,7 @@ class DuplicateStore {
         existing.minTokens == minTokens) {
       return; // unchanged content: nothing to do
     }
-    final grams = nonRepetitiveGrams(tokens, minTokens);
+    final grams = comparableGrams(tokens, minTokens);
     _removeFromIndex(existing?.grams);
     _addToIndex(grams);
     final entry = _Entry(
@@ -643,7 +643,7 @@ _Entry? _rescanEntry(
       path,
       minTokens,
       _FileStat(stableHash(text), _mtimeMs(path), _size(path)),
-      nonRepetitiveGrams(tokens, minTokens),
+      comparableGrams(tokens, minTokens),
     ),
   );
 }

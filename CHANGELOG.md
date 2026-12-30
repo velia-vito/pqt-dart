@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dart 3.13 `PrimaryConstructorDeclaration` support in `function_gate` and
   `function_scope`.
 
+### Changed
+
+- `pqt_duplication` reports only duplication that can be removed. Code that
+  Dart, a supertype or a framework dictates (data-type members, bodiless
+  members, `@override` signatures) is never compared, and straight-line code
+  matches only when identifiers are renamed consistently. Repeated control
+  flow still matches whatever the identifiers (fingerprint v5).
+
 ### Fixed
 
 - `pqt_coupling`: no longer counts `Future` and `Stream`, which `dart:core`

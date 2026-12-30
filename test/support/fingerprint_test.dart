@@ -146,12 +146,97 @@ void f() {
       expect(voidKw, isNot(intKw));
     });
 
+    test('straight-line windows match only under consistent renaming', () {
+      List<int> grams(String body) =>
+          computeGrams(tokensOf('void f() { $body }'), 15);
+      final original = grams('a = g(b); h(a, b);');
+      expect(grams('x = p(y); q(x, y);'), original);
+      // Same shape, but the names recur in other places.
+      expect(grams('x = p(y); q(y, x);'), isNot(original));
+      expect(grams('x = p(y); q(z, y);'), isNot(original));
+    });
+
+    test('windows with control flow match under any renaming', () {
+      List<int> grams(String body) => computeGrams(tokensOf(body), 14);
+      const original = 'void f() { if (a) g(a, b); }';
+      expect(grams('void f() { if (x) p(y, x); }'), grams(original));
+      // The control flow itself must be the same.
+      expect(grams('void f() { while (a) g(a, b); }'), isNot(grams(original)));
+    });
+
+    test('an identifier spelled like a keyword is no control flow', () {
+      List<int> grams(SourceToken first, String second) =>
+          computeGrams([first, identifierAt('a'), identifierAt(second)], 3);
+      expect(
+        grams(identifierAt('if'), 'a'),
+        isNot(grams(identifierAt('if'), 'b')),
+      );
+      expect(grams(tokenAt('if'), 'a'), grams(tokenAt('if'), 'b'));
+    });
+
+    test('imposed code is marked, everything else is not', () {
+      final tokens = tokensOf('''
+external int now();
+enum E { one, two }
+class C extends B {
+  C(this.a);
+  C.zero() { reset(); }
+  factory C.fromJson(Map j) { return C(j['a']); }
+  int a;
+  int b = compute();
+  int get c => a;
+  int get d => state.d;
+  int get e => a + b;
+  bool operator ==(Object o) => o is C;
+  int get hashCode => a;
+  String toString() { return 'C'; }
+  Map toJson() => {'a': a};
+  C copyWith({int? a}) => C(a ?? this.a);
+  void reset() {}
+  void hook();
+  @override
+  void run(int times) { reset(); }
+}
+''');
+      expect(
+        tokens.where((t) => !t.isImposed).map((t) => t.lexeme).join(' '),
+        'enum E { , } '
+        'class C extends B { C . zero ( ) { reset ( ) ; } '
+        'int b = compute ( ) ; int get e => a + b ; void reset ( ) { } '
+        '{ reset ( ) ; } }',
+      );
+    });
+
+    test('functions that only copy an object field by field are imposed', () {
+      bool isImposed(String source) =>
+          tokensOf(source).every((t) => t.isImposed);
+      expect(isImposed('N f(N n) => N(id: n.id, text: n.text);'), isTrue);
+      expect(
+        isImposed(
+          'N f(N n) => N(id: n.id, link: L(to: n.link.to), all: [...n.all]);',
+        ),
+        isFalse,
+        reason: 'as many other arguments as copied ones',
+      );
+      expect(isImposed('N f(N n) => N(id: n.text, text: n.id);'), isFalse);
+      expect(isImposed('N f(N n) => g(n.id, n.text);'), isFalse);
+      expect(isImposed('N f(N n) { return N(id: n.id); }'), isFalse);
+    });
+
+    test('a window touching imposed code is ignored', () {
+      final tokens = tokensOf('class C { void m() { n(1); } int a; }');
+      final field = tokens.indexWhere((t) => t.isImposed);
+      expect(isIgnoredWindow(tokens, field - 6, 6), isFalse);
+      expect(isIgnoredWindow(tokens, field - 5, 6), isTrue);
+      expect(comparableGrams(tokens, 6), hasLength(field - 6 + 1));
+    });
+
     test('isRepetitiveWindow skips uniform declaration boilerplate', () {
       final fields = tokensOf(
         List.generate(14, (i) => 'final String f$i;').join('\n'),
       );
       expect(isRepetitiveWindow(fields, 0, 50), isTrue);
-      expect(nonRepetitiveGrams(fields, 50), isEmpty);
+      expect(comparableGrams(fields, 50), isEmpty);
 
       final params = tokensOf(
         'class C { const C({${List.generate(11, (i) => 'required this.p$i,').join(' ')}}); }',
@@ -172,7 +257,7 @@ void f() {
         ).join('\n'),
       );
       expect(isRepetitiveWindow(alternating, 0, 50), isTrue);
-      expect(nonRepetitiveGrams(alternating, 50), isEmpty);
+      expect(comparableGrams(alternating, 50), isEmpty);
     });
   });
 }

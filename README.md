@@ -70,7 +70,7 @@ which are fatal by default).
 | `pqt_sync_in_async` | blocking sync `dart:io` calls inside `async` functions | ≤ 0 (any) |
 | `pqt_unawaited_dependency` | unawaited `Future` calls in sync code or before dependent statements | ≤ 0 (any) |
 | `pqt_swallowed_errors` | swallowed exceptions (empty catch) per function | ≤ 0 (any) |
-| `pqt_duplication` | duplicated-token share per file (k-gram fingerprints, cross-file and in-file) | ≤ 5.0% |
+| `pqt_duplication` | removable duplicated-token share per file (k-gram fingerprints, cross-file and in-file) | ≤ 5.0% |
 
 Numeric gates fire when the metric EXCEEDS the limit — except
 `pqt_maintainability_index`, where the gate fires BELOW the limit.
@@ -609,7 +609,25 @@ The duplicated-token share per file. The file is tokenized into the
 analyzer's non-comment token chain; every window of `min_tokens` (default
 50) consecutive tokens is hashed (FNV-1a 64-bit). A window is a clone when
 another analyzed file shares the gram (cross-file, through `.pqt-cache/`)
-or the file repeats it itself (in-file copy-paste). Share = duplicated
+or the file repeats it itself (in-file copy-paste).
+
+What fires is duplication that can be removed:
+
+* **Repeated control flow**: windows with branches, loops or error handling
+  match when their keywords, literals and punctuation do, whatever the
+  identifiers.
+* **Renamed copies**: straight-line windows match when one turns into the
+  other by renaming identifiers consistently. The same shape with values
+  passed on differently is no copy.
+
+What Dart, a supertype or a framework dictates is never compared: enum values,
+fields without initializers, constructors without a body, `==`, `hashCode`,
+`toString`, `toJson`, `fromJson`, `copyWith`, getters that only forward to
+another member, one-expression functions that only copy an object field by
+field, members without a body (`external`, abstract), and the signature of an
+`@override`. The body of an override is compared.
+
+Those tokens still count toward the total. Share = duplicated
 tokens / total tokens × 100, reported once per file at the first duplicated
 token, with the duplicated regions grouped by their containing functions.
 

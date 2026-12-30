@@ -33,6 +33,10 @@ import '../support/fingerprint.dart';
 ///   root — only changed files are re-tokenized, parse-only) or the file
 ///   repeats the gram itself (in-file copy-paste). A token is duplicated
 ///   when any window covering it is a clone.
+/// * What matches is the same control flow, or the same straight-line code
+///   with consistently renamed identifiers (see [computeGrams]). Code that
+///   Dart, a supertype or a framework dictates is never compared (see
+///   [isIgnoredWindow]): only duplication that can be removed counts.
 /// * The share = duplicated tokens / total tokens * 100; reported once
 ///   per file at the first duplicated token.
 /// * The report names the analyzed file and groups the duplicated
@@ -283,7 +287,7 @@ void _recordUnit(
 }
 
 /// Classifies each k-gram window as duplicated and/or cross-file,
-/// ignoring uniform repetitive boilerplate windows ([isRepetitiveWindow]).
+/// skipping imposed and uniform ones ([isIgnoredWindow]).
 (List<bool>, List<bool>) _classifyWindows(
   /// Extracted tokens of the unit.
   List<SourceToken> tokens,
@@ -298,19 +302,19 @@ void _recordUnit(
   DuplicateStore? store,
 ) {
   final ownCounts = <int, int>{};
-  final repetitive = List<bool>.generate(
+  final ignored = List<bool>.generate(
     grams.length,
-    (i) => isRepetitiveWindow(tokens, i, minTokens),
+    (i) => isIgnoredWindow(tokens, i, minTokens),
   );
   for (var i = 0; i < grams.length; i++) {
-    if (repetitive[i]) continue;
+    if (ignored[i]) continue;
     final g = grams[i];
     ownCounts[g] = (ownCounts[g] ?? 0) + 1;
   }
   final duplicated = List<bool>.filled(grams.length, false);
   final crossFile = List<bool>.filled(grams.length, false);
   for (var i = 0; i < grams.length; i++) {
-    if (repetitive[i]) continue;
+    if (ignored[i]) continue;
     final isCross = (store?.fileCountFor(grams[i]) ?? 0) >= 2;
     crossFile[i] = isCross;
     duplicated[i] = isCross || (ownCounts[grams[i]] ?? 0) >= 2;
