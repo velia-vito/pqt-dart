@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kept `Future` runs, if that is awaited further down.
 - `pqt_swallowed_errors` accepts an empty clause that names one certain
   exception and explains itself in a comment.
+- `pqt_cyclomatic_complexity` (and with it `pqt_maintainability_index`) counts
+  a switch over an enum or a sealed type as one decision, plus one per guard.
 
 ### Fixed
 

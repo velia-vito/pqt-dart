@@ -149,8 +149,10 @@ McCabe cyclomatic complexity: 1 + the number of decisions. Each `if`
 (every `else if` is its own `if`), each loop kind, each `case` label, each
 `catch`, each ternary, each `&&`/`||` occurrence, each `??`, and each
 switch-expression arm adds +1; plain `else`, `default`, `finally` and `??=`
-add nothing. Closures fold into the enclosing named function; nested named
-functions measure independently.
+add nothing. A switch over an enum or a sealed type is one decision, plus one
+per guarded arm: Dart asks for an arm per value, and McCabe himself excepts a
+selection of independent cases from the limit [4]. Closures fold into the
+enclosing named function; nested named functions measure independently.
 
 Options: `enabled`, `limit`.
 
