@@ -14,7 +14,7 @@ import 'function_gate.dart';
 /// annotations, enum constants, default parameter values, and trivial
 /// constants (`0`, `1`, `-1`, `2`, `0.0`, `1.0`). Also exempts the direct
 /// initializer of a `final` local variable (`final timeout = 30;`) so
-/// naming a literal resolves the warning cleanly.
+/// naming a literal resolves the warning cleanly. Test files are not measured.
 class MagicNumbersRule extends PqtFunctionRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -38,6 +38,11 @@ class MagicNumbersRule extends PqtFunctionRule {
 
   @override
   bool get measuresEveryExpression => true;
+
+  /// Tests are left out: the numbers there are the data and the
+  /// expected results, and mean what the test around them says.
+  @override
+  bool get skipsTests => true;
 }
 
 /// Trivial integer values allowed inline without naming.

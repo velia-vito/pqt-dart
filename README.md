@@ -510,7 +510,8 @@ inside function bodies and closures. Exempts trivial constants (`-1`, `0`,
 `1`, `2`, `-1.0`, `0.0`, `1.0`), `const`/`final` variable initializers
 (including constructor calls like `final timeout = Duration(seconds: 30);`),
 `const` constructors/literals, annotations, enum constants, and parameter
-defaults.
+defaults. Test files (`test/`, `integration_test/`, `test_driver/`) are not
+measured: numbers there are test data and expected results.
 
 Options: `enabled`, `limit`.
 
@@ -552,7 +553,10 @@ methods and `sleep`, matched by resolved `dart:io` library URI) inside
 `async` or `async*` function bodies. Cheap metadata calls recommended by
 Dart's `avoid_slow_async_io` lint (`existsSync`, `statSync`, `typeSync`,
 `isFileSync`, `isDirectorySync`, `isLinkSync`, `lastModifiedSync`,
-`lastAccessedSync`, `lengthSync`) are exempt.
+`lastAccessedSync`, `lengthSync`) are exempt. Test files (`test/`,
+`integration_test/`, `test_driver/`) are not measured: nothing else waits for
+the event loop there, and inside `testWidgets` asynchronous file access never
+finishes.
 
 Options: `enabled`, `limit`.
 

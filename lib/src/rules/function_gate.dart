@@ -5,6 +5,7 @@ import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/source/line_info.dart';
 import 'package:analyzer/source/source_range.dart';
 
+import '../pqt_config_access.dart';
 import '../support/rule_scaffold.dart';
 import 'function_scope.dart';
 
@@ -80,6 +81,10 @@ class PqtFunctionRule extends PqtLimitGateRule {
   /// closures nested inside named functions. Defaults to outermost only.
   bool get measuresEveryExpression => false;
 
+  /// Whether test files are left out (see [isTestFile]), for gates whose
+  /// reason does not hold there. Defaults to measuring them.
+  bool get skipsTests => false;
+
   @override
   void registerNodeProcessors(
     /// The analyzer visitor registry.
@@ -89,7 +94,7 @@ class PqtFunctionRule extends PqtLimitGateRule {
     RuleContext context,
   ) {
     final limit = openGateLimit(context);
-    if (limit == null) return;
+    if (limit == null || skipsTests && isTestFile(context)) return;
     final state = (rule: this, limit: limit, context: context);
     final everyExpression = measuresEveryExpression;
     registry.addCompilationUnit(

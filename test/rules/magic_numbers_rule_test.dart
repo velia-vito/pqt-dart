@@ -67,6 +67,14 @@ Duration timeout() {
 ''');
   }
 
+  void test_test_files_are_not_measured() async {
+    final path = '$testPackageTestPath/a_test.dart';
+    newFile(path, '''
+int f(int x) => x * 42;
+''');
+    await assertNoDiagnosticsInFile(path);
+  }
+
   void test_magic_number_inside_closure_fires() async {
     final source = '''
 void run(void Function() cb) => cb();

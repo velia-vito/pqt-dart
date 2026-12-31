@@ -88,6 +88,16 @@ Stream<String> watch(File f) async* {
     ]);
   }
 
+  void test_test_files_are_not_measured() async {
+    final path = '$testPackageTestPath/a_test.dart';
+    newFile(path, '''
+import 'dart:io';
+
+Future<String> f() async => File('a').readAsStringSync();
+''');
+    await assertNoDiagnosticsInFile(path);
+  }
+
   void test_sync_io_inside_nested_async_closure_fires() async {
     final source = '''
 import 'dart:io';

@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   members, `@override` signatures) is never compared, and straight-line code
   matches only when identifiers are renamed consistently. Repeated control
   flow still matches whatever the identifiers (fingerprint v5).
+- `pqt_magic_numbers` and `pqt_sync_in_async` no longer measure test files
+  (`test/`, `integration_test/`, `test_driver/`).
 
 ### Fixed
 
