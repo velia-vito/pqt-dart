@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   once together with its cases.
 - `pqt_class_cohesion` leaves out overrides that touch nothing of the
   declaration, and lets extensions of the same library connect members.
+- `pqt_unawaited_dependency` accepts code that only reads the same state while a
+  kept `Future` runs, if that is awaited further down.
 
 ### Fixed
 

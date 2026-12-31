@@ -286,8 +286,76 @@ bool _isParallelFutureLaunch(
   return true;
 }
 
+/// Collects the state keys that [node] may change: what it assigns to, and
+/// the objects it calls methods on.
+Set<Object> _changedStateKeys(
+  /// The statement to search.
+  AstNode node,
+) {
+  final out = <Object>{};
+
+  /// Records what [target] names as changed.
+  void change(
+    /// The assigned expression, or the object a method is called on.
+    Expression? target,
+  ) {
+    switch (target) {
+      case SimpleIdentifier(:final element):
+        if (_isStateElement(element)) out.add(element!);
+      case PrefixedIdentifier(:final prefix, :final identifier):
+        final (receiver, member) = (prefix.element, identifier.element);
+        if (receiver != null && member != null) out.add((receiver, member));
+      case PropertyAccess(:final propertyName):
+        final member = propertyName.element;
+        if (member != null) out.add(member);
+    }
+  }
+
+  /// Recursively records the changes inside [current].
+  void walk(
+    /// Current AST node being inspected.
+    AstNode current,
+  ) {
+    if (current is MethodInvocation) change(current.realTarget);
+    if (current is AssignmentExpression) {
+      final target = current.leftHandSide;
+      change(target);
+      // Changing a part of an object changes the object.
+      if (target is PrefixedIdentifier) change(target.prefix);
+      if (target is PropertyAccess) change(target.realTarget);
+      if (target is IndexExpression) change(target.realTarget);
+    }
+    for (final child in current.childEntities.whereType<AstNode>()) {
+      walk(child);
+    }
+  }
+
+  walk(node);
+  return out;
+}
+
+/// Whether a statement of [following] awaits [variable].
+bool _isAwaitedIn(
+  /// Statements after the one that declares the variable.
+  List<Statement> following,
+
+  /// The local `Future` variable, if there is one.
+  LocalVariableElement? variable,
+) =>
+    variable != null &&
+    following.any(
+      (
+        /// One of the statements.
+        Statement stmt,
+      ) => awaitsVariable(stmt, variable),
+    );
+
 /// Whether any statement in [following] (before [awaitedVar] is awaited,
 /// if supplied) touches state referenced by [call].
+///
+/// A `Future` that is kept in [awaitedVar] and awaited further down runs
+/// alongside the code in between on purpose. That code may then read the same
+/// state, but not change it.
 bool hasDependentStatementAfter(
   Expression call,
   List<Statement> following, {
@@ -296,12 +364,15 @@ bool hasDependentStatementAfter(
   if (following.isEmpty) return false;
   final targets = referencedStateKeys(call);
   if (targets.isEmpty) return false;
+  final isAlongside = _isAwaitedIn(following, awaitedVar);
   for (final stmt in following) {
     if (awaitedVar != null && awaitsVariable(stmt, awaitedVar)) {
       return false;
     }
     if (_isParallelFutureLaunch(stmt, awaitedVar)) continue;
-    final touched = referencedStateKeys(stmt);
+    final touched = isAlongside
+        ? _changedStateKeys(stmt)
+        : referencedStateKeys(stmt);
     for (final key in touched) {
       if (targets.contains(key)) return true;
     }

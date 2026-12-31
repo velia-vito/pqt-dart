@@ -219,6 +219,65 @@ Future<int> run(Item a, Item b) async {
 ''');
   }
 
+  // A future that is kept and awaited further down runs alongside the code in
+  // between on purpose: that may read the same state, but not change it.
+
+  void test_reading_state_alongside_a_kept_future_is_clean() async {
+    await assertNoDiagnostics('''
+class Server {
+  int port = 0;
+
+  Future<void> serve() async {}
+}
+
+Future<int> run(Server server) async {
+  final serving = server.serve();
+  final port = server.port;
+  print(server.port);
+  await Future.wait([serving]);
+  return port;
+}
+''');
+  }
+
+  void test_changing_state_alongside_a_kept_future_fires() async {
+    final source = '''
+class User {
+  String name = '';
+}
+
+Future<void> save(User user) async {}
+
+Future<void> run(User user) async {
+  final saving = save(user);
+  user.name = 'b';
+  await saving;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('save(user);'), 'save(user)'.length),
+    ]);
+  }
+
+  void test_reading_state_beside_a_future_nobody_awaits_fires() async {
+    final source = '''
+class Server {
+  int port = 0;
+
+  Future<void> serve() async {}
+}
+
+Future<int> run(Server server) async {
+  final serving = server.serve();
+  print(serving);
+  return server.port;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('server.serve()'), 'server.serve()'.length),
+    ]);
+  }
+
   void test_named_ui_callback_firing_future_is_clean() async {
     await assertNoDiagnostics('''
 Future<void> push() async {}
