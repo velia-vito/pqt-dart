@@ -625,6 +625,111 @@ extension type Store(int id) {
     ]);
   }
 
+  // An override that touches nothing of the declaration answers a question
+  // of the supertype; one with fields of its own still counts.
+
+  void test_overrides_that_only_answer_are_not_components() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+abstract class Fonts {
+  bool get isSupported;
+
+  bool get asksFirst;
+
+  List<String> families();
+}
+
+class ListedFonts implements Fonts {
+  final List<String> _known = [];
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  bool get asksFirst => false;
+
+  @override
+  List<String> families() => _known;
+}
+''');
+  }
+
+  void test_overrides_with_separate_fields_still_count() async {
+    _useLimit(1);
+    final source = '''
+abstract class Both {
+  int one();
+
+  int two();
+}
+
+class Mixed implements Both {
+  int a = 0;
+  int b = 0;
+
+  @override
+  int one() => a;
+
+  @override
+  int two() => b;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Mixed'), 'Mixed'.length),
+    ]);
+  }
+
+  // Extensions of the library work on the same private fields.
+
+  void test_extension_in_the_library_connects_members() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Service {
+  int _open = 0;
+  int _saved = 0;
+
+  void openOne() {
+    _open++;
+  }
+
+  void saveOne() {
+    _saved++;
+  }
+}
+
+extension ServiceState on Service {
+  int get waiting => _open - _saved;
+}
+''');
+  }
+
+  void test_extension_on_another_type_connects_nothing() async {
+    _useLimit(1);
+    final source = '''
+class Service {
+  int open = 0;
+  int saved = 0;
+
+  void openOne() {
+    open++;
+  }
+
+  void saveOne() {
+    saved++;
+  }
+}
+
+class Other {}
+
+extension OtherState on Other {
+  int waiting(Service s) => s.open - s.saved;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Service'), 'Service'.length),
+    ]);
+  }
+
   void test_getter_call_edge_connects_components_lcom4() async {
     _useLimit(1);
     await assertNoDiagnostics('''

@@ -403,7 +403,10 @@ access the SAME real instance field OR when one directly calls/references
 the other (setter calls through an assignment included), and LCOM4 is the
 number of connected components. Members without a body (`external`, abstract)
 cannot touch a field, so they connect their callers but are not components of
-their own. Synthetic fields created for explicit getters/setters are filtered
+their own. Neither is an `@override` that touches nothing of the declaration,
+such as `bool get isSupported => true`: it answers a question of the supertype.
+Extensions in the same library work on the same private fields, so they connect
+members too. Synthetic fields created for explicit getters/setters are filtered
 out, so extensions and stateless classes carry no cohesion signal and are
 skipped.
 

@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameters that only fill a field, and leave `copyWith` out.
 - `pqt_coupling` no longer counts Flutter's types, and counts a sealed type
   once together with its cases.
+- `pqt_class_cohesion` leaves out overrides that touch nothing of the
+  declaration, and lets extensions of the same library connect members.
 
 ### Fixed
 

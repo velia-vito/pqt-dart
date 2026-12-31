@@ -10,7 +10,7 @@ import '../support/rule_scaffold.dart';
 typedef ClassGateCheck = void Function(ClassGate gate, AnnotatedNode node);
 
 /// Shared state for one class-like gate analysis run.
-typedef ClassGate = ({PqtClassRule rule, int limit});
+typedef ClassGate = ({PqtClassRule rule, int limit, RuleContext context});
 
 /// Base for gates measured per class-like declaration.
 class PqtClassRule extends PqtLimitGateRule {
@@ -38,7 +38,7 @@ class PqtClassRule extends PqtLimitGateRule {
   ) {
     final limit = openGateLimit(context);
     if (limit == null) return;
-    final state = (rule: this, limit: limit);
+    final state = (rule: this, limit: limit, context: context);
     registry.addCompilationUnit(
       this,
       PqtUnitCallbackVisitor(
