@@ -264,6 +264,19 @@ class Impl extends Base {
     ]);
   }
 
+  void test_named_fields_and_copyWith_do_not_count() async {
+    await assertNoDiagnostics('''
+class Query {
+  const Query({this.isWhole = false, this.isExact = false});
+
+  final bool isWhole;
+  final bool isExact;
+
+  Query copyWith({bool? isWhole, bool? isExact}) => this;
+}
+''');
+  }
+
   void test_split_positional_and_named_flag_limits_clean() async {
     _useRule(
       FlagArgumentsRule(

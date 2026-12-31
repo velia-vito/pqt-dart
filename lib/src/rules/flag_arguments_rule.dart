@@ -10,8 +10,9 @@ import 'function_gate.dart';
 ///
 /// Counting is resolution-based (`isDartCoreBool`): nullable `bool?`,
 /// typedef'd booleans, and field formals count; containers and function
-/// types do not. `@override` members are exempt. Primary constructors
-/// (Dart 3.13+) are measured like ordinary constructors.
+/// types do not. `@override` members and `copyWith` are exempt, and named
+/// parameters that only fill a field do not count (see [isNamedField]).
+/// Primary constructors (Dart 3.13+) are measured like ordinary constructors.
 class FlagArgumentsRule extends PqtParameterGateRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -46,7 +47,7 @@ void _checkFlagArguments(
   FunctionShape shape,
 ) {
   final parameters = shape.parameters;
-  if (parameters == null || hasOverrideAnnotation(shape.owner)) return;
+  if (parameters == null || hasImposedParameters(shape.owner)) return;
   final (positional, named) = _countBoolParameters(parameters);
   (gate.rule as PqtParameterGateRule).reportParameterCounts(
     gate,
@@ -64,6 +65,7 @@ void _checkFlagArguments(
   var positional = 0;
   var named = 0;
   for (final parameter in parameters.parameters) {
+    if (isNamedField(parameter)) continue;
     final type = parameter.declaredFragment?.element.type;
     if (type != null && type.isDartCoreBool) {
       if (parameter.isNamed) {

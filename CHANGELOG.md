@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`test/`, `integration_test/`, `test_driver/`).
 - `pqt_await_in_loop` counts only loops whose steps might be independent, and
   no longer measures test files.
+- `pqt_argument_count` and `pqt_flag_arguments` no longer count named
+  parameters that only fill a field, and leave `copyWith` out.
 
 ### Fixed
 

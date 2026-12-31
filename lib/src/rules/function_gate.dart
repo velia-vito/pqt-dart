@@ -2,6 +2,7 @@ import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
+import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/source/line_info.dart';
 import 'package:analyzer/source/source_range.dart';
 
@@ -354,6 +355,31 @@ void reportFunctionOccurrences(
     gate.rule.reportAtNode(node, arguments: [name, count, gate.limit]);
   }
 }
+
+/// Whether [parameter] is a named parameter that only fills a field
+/// (`this.x`, `super.x`, or a declaring parameter of a primary constructor).
+///
+/// A data type or a widget has as many of them as it has fields, and each is
+/// named where it is given, so neither their number nor a `bool` among them
+/// makes the call hard to read.
+bool isNamedField(
+  /// The formal parameter to classify.
+  FormalParameter parameter,
+) {
+  if (!parameter.isNamed) return false;
+  final element = parameter.declaredFragment?.element;
+  return element is FieldFormalParameterElement ||
+      element is SuperFormalParameterElement;
+}
+
+/// Whether the parameters of [owner] are dictated from elsewhere: by the
+/// supertype of an `@override`, or by the fields that `copyWith` copies.
+bool hasImposedParameters(
+  /// The declaration to test.
+  AstNode owner,
+) =>
+    hasOverrideAnnotation(owner) ||
+    owner is MethodDeclaration && owner.name.lexeme == 'copyWith';
 
 /// Whether [node] carries an `@override` annotation.
 bool hasOverrideAnnotation(

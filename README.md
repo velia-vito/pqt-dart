@@ -166,8 +166,11 @@ team-dependent [6]; 10 is the conservative published anchor.
 Total formal-parameter count — required, optional positional and named.
 Getters and setters never report. `@override` members are exempt: an
 override's parameter list is dictated by the base-class signature, so
-gating it would demand an API change the override cannot make alone. Every
-function expression is measured on its own parameters, wherever it appears.
+gating it would demand an API change the override cannot make alone. Named
+parameters that only fill a field (`this.x`, `super.x`) do not count, and
+`copyWith` is exempt: a data type or a widget has one per field, each named
+where it is given. Positional ones count, since their order can be mixed up.
+Every function expression is measured on its own parameters, wherever it appears.
 
 Options: `enabled`, `limit`, optional `positional_limit`, optional `named_limit`.
 
@@ -441,7 +444,8 @@ default; 50 is the looser published anchor.
 Boolean-typed parameters per function, counted by RESOLVED element type:
 nullable `bool?` counts, typedef'd booleans count, field formals count
 through the field's type; containers (`List<bool>`) and function types do
-not. `@override` members are exempt (signature dictated by the supertype).
+not. `@override` members are exempt (signature dictated by the supertype), and
+so are `copyWith` and named parameters that only fill a field.
 
 Options: `enabled`, `limit`, optional `positional_limit`, optional `named_limit`.
 

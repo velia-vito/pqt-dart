@@ -7,7 +7,9 @@ import 'function_gate.dart';
 /// limits (`argument_count.limit`, default 5; optional `positional_limit`
 /// and `named_limit` split checks by parameter kind).
 ///
-/// Getters and setters never report. `@override` members are exempt.
+/// Getters and setters never report. `@override` members and `copyWith` are
+/// exempt, and named parameters that only fill a field do not count (see
+/// [isNamedField]).
 /// Primary constructors (Dart 3.13+) and every function expression are
 /// measured on their own parameters.
 class ArgumentCountRule extends PqtParameterGateRule {
@@ -46,12 +48,13 @@ void _checkArgumentCount(
   /// The measured function shape.
   FunctionShape shape,
 ) {
-  if (hasOverrideAnnotation(shape.owner)) return;
+  if (hasImposedParameters(shape.owner)) return;
   final parameters = shape.parameters;
   if (parameters == null) return;
   var positional = 0;
   var named = 0;
   for (final param in parameters.parameters) {
+    if (isNamedField(param)) continue;
     if (param.isNamed) {
       named++;
     } else {
