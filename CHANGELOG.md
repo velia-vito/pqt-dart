@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   declaration, and lets extensions of the same library connect members.
 - `pqt_unawaited_dependency` accepts code that only reads the same state while a
   kept `Future` runs, if that is awaited further down.
+- `pqt_swallowed_errors` accepts an empty clause that names one certain
+  exception and explains itself in a comment.
 
 ### Fixed
 

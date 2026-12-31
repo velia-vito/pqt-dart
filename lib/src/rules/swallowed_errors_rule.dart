@@ -17,6 +17,10 @@ import 'function_gate.dart';
 ///   identifier anywhere in the body resolves to the parameter element)
 ///   AND the body contains no `throw`/`rethrow`.
 ///
+/// An empty body is accepted when the clause names the one exception it is
+/// for (`on NotFound`, not `on Exception` or `on Object`) and a comment in it
+/// says why nothing has to be done: that is a decision, not an oversight.
+///
 /// Usage is resolution-based (family convention): `Identifier.element`
 /// compared against `parameter.declaredFragment?.element` — element
 /// identity is form-safe (probe-verified, including on-clause parameters,
@@ -131,13 +135,30 @@ bool _isSwallowed(
   /// The catch clause to inspect.
   CatchClause clause,
 ) {
-  if (clause.body.statements.isEmpty) return true;
+  if (clause.body.statements.isEmpty) return !_isExplained(clause);
   final parameter = clause.exceptionParameter;
   if (parameter == null) return false;
   if (_containsThrowOrRethrow(clause.body, null)) return false;
   final element = parameter.declaredFragment?.element;
   if (element == null) return false;
   return !_containsUse(clause.body, element);
+}
+
+/// Types that stand for any failure rather than a certain one.
+const Set<String> _anyFailure = <String>{'Object', 'Exception', 'Error'};
+
+/// Returns whether the empty [clause] is for one certain exception and has a
+/// comment.
+bool _isExplained(
+  /// The catch clause with an empty body.
+  CatchClause clause,
+) {
+  final element = clause.exceptionType?.type?.element;
+  if (element is! InterfaceElement) return false;
+  if (element.library.isDartCore && _anyFailure.contains(element.name)) {
+    return false;
+  }
+  return clause.body.rightBracket.precedingComments != null;
 }
 
 /// Returns whether [node]'s subtree contains a throw or rethrow that

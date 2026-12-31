@@ -618,7 +618,10 @@ A catch clause SWALLOWS the exception when its body is empty or
 comment-only, or it declares an exception parameter that is never used AND
 the body contains no `throw`/`rethrow` (closure-aware: a throw inside a
 closure counts only when that closure is lexically invoked). Usage is
-resolution-based, so deferred uses inside nested closures count.
+resolution-based, so deferred uses inside nested closures count. An empty body
+is accepted when the clause names the one exception it is for (`on NotFound`,
+not `on Exception`, `on Error` or `on Object`) and a comment in it says why
+nothing has to be done.
 
 Options: `enabled`, `limit`.
 
