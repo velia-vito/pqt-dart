@@ -529,7 +529,20 @@ function hits a loop (for, for-in, while, do-while, collection-for) before
 any function boundary. Once-per-loop header expressions (a `for-in`
 iterable like `for (final x in await load())` and a C-style `for`
 initializer) are excluded. A `for await` loop's implicit await counts when
-nested inside another loop.
+nested inside another loop. Test files are not measured.
+
+Only loops whose steps might be independent count, judged by the innermost
+loop around the `await`. `Future.wait` could not replace a loop when
+
+* the next step is not known yet (`while`, `do`, `await for`);
+* a step can end the loop (`break`, `return`) or yields a value;
+* a step uses what an earlier one changed: a variable or field from outside
+  the loop that an awaited call or a condition reads;
+* a step awaits a call only for its effect on an object that all steps share
+  (`await session.insert(line)`), or awaits `Future.delayed`.
+
+The fourth point also lets independent writes to one object pass; the gate
+prefers missing those to advising a reordering that breaks something.
 
 Options: `enabled`, `limit`.
 

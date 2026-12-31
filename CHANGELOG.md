@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flow still matches whatever the identifiers (fingerprint v5).
 - `pqt_magic_numbers` and `pqt_sync_in_async` no longer measure test files
   (`test/`, `integration_test/`, `test_driver/`).
+- `pqt_await_in_loop` counts only loops whose steps might be independent, and
+  no longer measures test files.
 
 ### Fixed
 
