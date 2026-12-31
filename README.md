@@ -123,6 +123,11 @@ excluded (`int`, `String`, `List`, …, and the re-exported `Future` and
 `Stream`). Member bodies and nested functions count toward the enclosing
 declaration.
 
+Flutter's own types do not count either (`flutter`, `flutter_test`,
+`material_ui`, `cupertino_ui`, `dart:ui`): a `build` method names one for every
+row, gap and text. A sealed type counts once together with its cases, because
+Dart asks for all of them wherever the type is taken apart.
+
 Options: `enabled`, `limit`.
 
 ```yaml

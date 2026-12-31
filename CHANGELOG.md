@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no longer measures test files.
 - `pqt_argument_count` and `pqt_flag_arguments` no longer count named
   parameters that only fill a field, and leave `copyWith` out.
+- `pqt_coupling` no longer counts Flutter's types, and counts a sealed type
+  once together with its cases.
 
 ### Fixed
 
