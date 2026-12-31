@@ -460,6 +460,81 @@ void psi() {
     // continue add nothing (else adds nothing).
   }
 
+  // Over an enum or a sealed type, Dart asks for an arm per value: the switch
+  // is one decision, and each guard one more.
+
+  void test_switch_over_an_enum_is_one_decision() async {
+    _useLimit(2);
+    await assertNoDiagnostics('''
+enum Kind { a, b, c }
+
+int f(Kind kind) => switch (kind) {
+  Kind.a => 1,
+  Kind.b => 2,
+  Kind.c => 3,
+};
+
+void g(Kind kind) {
+  switch (kind) {
+    case Kind.a:
+      print(1);
+    case Kind.b:
+      print(2);
+    case Kind.c:
+      print(3);
+  }
+}
+''');
+  }
+
+  void test_switch_over_a_sealed_type_is_one_decision() async {
+    _useLimit(2);
+    await assertNoDiagnostics('''
+sealed class Node {}
+
+class Leaf extends Node {}
+
+class Branch extends Node {}
+
+int size(Node node) => switch (node) {
+  Leaf() => 1,
+  Branch() => 2,
+};
+''');
+  }
+
+  void test_guards_and_arms_with_decisions_still_count() async {
+    _useLimit(3);
+    // 1, the switch, the guard and the ternary.
+    final source = '''
+enum Kind { a, b, c }
+
+int rank(Kind kind, int x) => switch (kind) {
+  Kind.a when x > 1 => 1,
+  Kind.a => x > 0 ? 2 : 3,
+  Kind.b => 4,
+  Kind.c => 5,
+};
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('rank'), 'rank'.length),
+    ]);
+  }
+
+  void test_switch_over_an_open_type_counts_each_arm() async {
+    _useLimit(2);
+    final source = '''
+int rank(String name) => switch (name) {
+  'a' => 1,
+  'b' => 2,
+  _ => 3,
+};
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('rank'), 'rank'.length),
+    ]);
+  }
+
   void test_if_element_counts_plus_one() async {
     _useLimit(2);
     // 1 + 1 if-element = 2 -> exactly at limit 2, clean.

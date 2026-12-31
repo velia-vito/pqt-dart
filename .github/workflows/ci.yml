@@ -17,7 +17,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        env:
+          GIT_DEFAULT_HASH: sha256
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: stable

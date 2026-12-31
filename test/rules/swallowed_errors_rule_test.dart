@@ -344,6 +344,39 @@ void f() {
     ]);
   }
 
+  // Naming the one exception and saying why nothing is to be done is a
+  // decision. One without the other is not enough.
+
+  void test_explained_clause_for_one_exception_is_clean() async {
+    await assertNoDiagnostics('''
+class NotThere implements Exception {}
+
+void f() {
+  try {
+    print(1);
+  } on NotThere {
+    // It is gone already.
+  }
+}
+''');
+  }
+
+  void test_explained_clause_for_any_exception_fires() async {
+    final source = '''
+void f() {
+  try {
+    print(1);
+  } on Exception {
+    // Never mind.
+  }
+}
+''';
+    const clause = 'on Exception {\n    // Never mind.\n  }';
+    await assertDiagnostics(source, [
+      lint(source.indexOf(clause), clause.length),
+    ]);
+  }
+
   void test_on_clause_with_body_is_clean() async {
     _useLimit(0);
     await assertNoDiagnostics('''

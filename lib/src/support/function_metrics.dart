@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
+import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/source/line_info.dart';
 import 'package:analyzer/source/source_range.dart';
 
@@ -76,8 +77,11 @@ double halsteadVolume(AstNode declaration) {
 /// collection `if` element, per `case` label, per `catch` clause, per
 /// ternary, per `&&`/`||` occurrence (NOT run-based), per `??`, and per
 /// switch-expression arm (a bare wildcard without a guard is the default
-/// arm and adds nothing). Plain `else`, `default`, `finally` and `??=` add
-/// nothing. Nested named declarations do not contribute; closures do.
+/// arm and adds nothing). A switch over an enum or a sealed type counts as
+/// one decision, plus one per guarded arm: Dart asks for an arm per value, and
+/// McCabe excepts such a selection of independent cases from the limit. Plain
+/// `else`, `default`, `finally` and `??=` add nothing. Nested named
+/// declarations do not contribute; closures do.
 int cyclomaticComplexity(AstNode body) => _CyclomaticCounter().run(body);
 
 /// Adds every line spanned by [token] into [lines].
@@ -389,6 +393,7 @@ void _scoreFlowDecision(
 
 /// Scores the switch family of [node]: one per `case` label and one per
 /// switch-expression arm; `default` and the bare default arm add nothing.
+/// Over an enum or a sealed type, all arms without a guard count as one.
 void _scoreSwitchDecision(
   /// The AST node tested against the switch family.
   AstNode node,
@@ -397,23 +402,51 @@ void _scoreSwitchDecision(
   _CyclomaticCounter counter,
 ) {
   switch (node) {
-    case SwitchStatement():
-      // One per `case` label (fall-through labels are separate members);
-      // `default` adds nothing. Keyword tokens' `type` is the `Keyword`
-      // constant itself (Keyword extends TokenType).
-      for (final member in node.members) {
-        if (member.keyword.type == Keyword.CASE) counter.add(1);
-      }
-    case SwitchExpression():
-      // One per arm; a bare wildcard without a guard is the default arm.
-      for (final switchCase in node.cases) {
-        final guarded = switchCase.guardedPattern;
-        final isDefault =
-            guarded.pattern is WildcardPattern && guarded.whenClause == null;
-        if (!isDefault) counter.add(1);
-      }
+    case SwitchStatement(:final expression, :final members):
+      final cases = members.where(_isCase).length;
+      final guarded = members.where(_isGuardedMember).length;
+      counter.add(_hasClosedCases(expression) ? 1 + guarded : cases);
+    case SwitchExpression(:final expression, :final cases):
+      final guarded = cases.where(_isGuardedArm).length;
+      final plain = cases.where(_isPlainArm).length;
+      counter.add(guarded + (_hasClosedCases(expression) ? 1 : plain));
   }
 }
+
+/// Whether [member] is a `case` rather than the `default` (fall-through labels
+/// are separate members). Keyword tokens' `type` is the `Keyword` constant
+/// itself (Keyword extends TokenType).
+bool _isCase(
+  /// The member of a switch statement.
+  SwitchMember member,
+) => member.keyword.type == Keyword.CASE;
+
+/// Whether [arm] has no guard and is not the default arm, a bare wildcard.
+bool _isPlainArm(
+  /// The arm of a switch expression.
+  SwitchExpressionCase arm,
+) => !_isGuardedArm(arm) && arm.guardedPattern.pattern is! WildcardPattern;
+
+/// Whether [value] is of an enum or a sealed type, whose cases are all known.
+bool _hasClosedCases(
+  /// The expression that is switched over.
+  Expression value,
+) {
+  final element = value.staticType?.element;
+  return element is EnumElement || element is ClassElement && element.isSealed;
+}
+
+/// Whether [member] is a `case` with a `when` clause.
+bool _isGuardedMember(
+  /// The member of a switch statement.
+  SwitchMember member,
+) => member is SwitchPatternCase && member.guardedPattern.whenClause != null;
+
+/// Whether [arm] has a `when` clause.
+bool _isGuardedArm(
+  /// The arm of a switch expression.
+  SwitchExpressionCase arm,
+) => arm.guardedPattern.whenClause != null;
 
 /// Scores the logical-operator family of [node]: every `&&` / `||`
 /// occurrence (not run-based) and `??`. `??=` is an assignment expression
@@ -438,8 +471,7 @@ void _scoreLogicalOperator(
 
 /// Scores the labeled-jump family of [node].
 ///
-/// PLAN.md:133-134 DECISION: count labeled break/continue +1
-/// (align with cognitive), document.
+/// Labeled break/continue count +1 (matching cognitive complexity).
 void _scoreLabeledJump(
   /// The AST node tested against the labeled-jump family.
   AstNode node,

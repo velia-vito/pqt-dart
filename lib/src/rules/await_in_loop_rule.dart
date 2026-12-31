@@ -2,19 +2,22 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
+import '../support/loop_order.dart';
 import 'function_gate.dart';
 
 /// Reports functions with more `await` expressions inside loops than the
 /// configured limit (`await_in_loop.limit`, default 0 — fire on any
 /// occurrence).
 ///
-/// Counting semantics (probe-verified, NOTES.md):
+/// Counting semantics:
 ///
 /// * An `await` counts when the ancestor chain from the await up to the
-///   measured function hits a LOOP before any function boundary. Loops
-///   are for/for-in/while/do-while statements and collection-for
-///   (`ForElement`). The check is lexical: an `await` in a for-initializer
-///   or loop condition counts like one in the body.
+///   measured function hits a LOOP before any function boundary, and the
+///   steps of that loop might be independent. Loops are for/for-in/while/
+///   do-while statements and collection-for (`ForElement`).
+/// * A loop whose steps have to run in order is no finding, because
+///   `Future.wait` could not replace it (see [isOrderBoundLoop]).
+/// * Test files are not measured.
 /// * A `for await` loop's implicit await is the loop's `awaitKeyword`
 ///   TOKEN — no [AwaitExpression] node exists for it. The loop node
 ///   itself is collected as ONE occurrence and counts when it sits
@@ -68,6 +71,11 @@ class AwaitInLoopRule extends PqtFunctionRule {
          config: config,
          check: _checkAwaitInLoop,
        );
+
+  /// Tests are left out: they run their steps in order on purpose, and
+  /// nobody waits for them to be faster.
+  @override
+  bool get skipsTests => true;
 }
 
 /// Reports functions whose in-loop awaits exceed the limit.
@@ -88,7 +96,7 @@ void _checkAwaitInLoop(
   }
   final occurrences = <AstNode>[
     for (final node in found)
-      if (_isInsideLoop(node, scope, ownFunction)) node,
+      if (_isInFreeLoop(node, scope, ownFunction)) node,
   ];
   reportFunctionOccurrences(gate, shape, occurrences);
 }
@@ -114,9 +122,9 @@ void _collectAwaitNodes(
   }
 }
 
-/// Whether [awaitNode] sits inside a loop before reaching the measured
-/// [scope].
-bool _isInsideLoop(
+/// Whether the innermost loop around [awaitNode], within the measured
+/// [scope], might run its steps at the same time.
+bool _isInFreeLoop(
   /// The await expression or await-for loop being classified.
   AstNode awaitNode,
 
@@ -134,7 +142,7 @@ bool _isInsideLoop(
   ) {
     if (_isLoop(current)) {
       if (_isOncePerLoopHeader(current, child, awaitNode)) continue;
-      return true;
+      return !isOrderBoundLoop(current);
     }
     if (_isFunctionBoundary(current) && current != ownFunctionExpression) {
       return false;
@@ -146,7 +154,16 @@ bool _isInsideLoop(
 /// Whether [awaitNode] sits in a loop header part that executes only once
 /// before iteration begins (`for (final x in await load())` iterable or a
 /// C-style `for`'s initializer).
-bool _isOncePerLoopHeader(AstNode loop, AstNode child, AstNode awaitNode) {
+bool _isOncePerLoopHeader(
+  /// Enclosing `for` statement or collection `for` element.
+  AstNode loop,
+
+  /// Direct child of [loop] leading down to [awaitNode].
+  AstNode child,
+
+  /// The `await` expression being classified.
+  AstNode awaitNode,
+) {
   ForLoopParts? parts;
   if (loop is ForStatement) {
     parts = loop.forLoopParts;
@@ -168,7 +185,13 @@ bool _isOncePerLoopHeader(AstNode loop, AstNode child, AstNode awaitNode) {
 }
 
 /// Whether [node] is [ancestor] itself or contained inside it.
-bool _isDescendantOrSelf(AstNode node, AstNode ancestor) {
+bool _isDescendantOrSelf(
+  /// Starting AST node.
+  AstNode node,
+
+  /// Candidate ancestor node.
+  AstNode ancestor,
+) {
   for (AstNode? current = node; current != null; current = current.parent) {
     if (current == ancestor) return true;
   }

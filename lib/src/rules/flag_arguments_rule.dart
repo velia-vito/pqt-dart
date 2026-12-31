@@ -1,5 +1,3 @@
-import 'package:analyzer/analysis_rule/rule_context.dart';
-import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/error/error.dart';
 
@@ -12,9 +10,10 @@ import 'function_gate.dart';
 ///
 /// Counting is resolution-based (`isDartCoreBool`): nullable `bool?`,
 /// typedef'd booleans, and field formals count; containers and function
-/// types do not. `@override` members are exempt. Primary constructors
-/// (Dart 3.13+) are measured like ordinary constructors.
-class FlagArgumentsRule extends PqtFunctionRule {
+/// types do not. `@override` members and `copyWith` are exempt, and named
+/// parameters that only fill a field do not count (see [isNamedField]).
+/// Primary constructors (Dart 3.13+) are measured like ordinary constructors.
+class FlagArgumentsRule extends PqtParameterGateRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_flag_arguments',
@@ -24,12 +23,6 @@ class FlagArgumentsRule extends PqtFunctionRule {
         'functions.',
     severity: DiagnosticSeverity.WARNING,
   );
-
-  /// Positional-limit override captured for the active analysis run.
-  int? _positionalLimit;
-
-  /// Named-limit override captured for the active analysis run.
-  int? _namedLimit;
 
   /// Creates the rule with an optional injected configuration.
   FlagArgumentsRule([
@@ -43,20 +36,9 @@ class FlagArgumentsRule extends PqtFunctionRule {
          config: config,
          check: _checkFlagArguments,
        );
-
-  @override
-  void registerNodeProcessors(
-    RuleVisitorRegistry registry,
-    RuleContext context,
-  ) {
-    final config = openGateConfig(context, gate);
-    _positionalLimit = config?.positionalLimit(gate);
-    _namedLimit = config?.namedLimit(gate);
-    super.registerNodeProcessors(registry, context);
-  }
 }
 
-/// Reports functions whose boolean-parameter count exceeds configured limits.
+/// Counts boolean positional and named parameters and reports when over limit.
 void _checkFlagArguments(
   /// The active gate state.
   FunctionGate gate,
@@ -65,42 +47,14 @@ void _checkFlagArguments(
   FunctionShape shape,
 ) {
   final parameters = shape.parameters;
-  if (parameters == null) return;
-  if (hasOverrideAnnotation(shape.owner)) return;
-  final rule = gate.rule as FlagArgumentsRule;
-  final posLimit = rule._positionalLimit;
-  final namedLimit = rule._namedLimit;
+  if (parameters == null || hasImposedParameters(shape.owner)) return;
   final (positional, named) = _countBoolParameters(parameters);
-  if (posLimit == null && namedLimit == null) {
-    final total = positional + named;
-    if (total > gate.limit) reportFunctionMetric(gate, shape, total);
-    return;
-  }
-  if (posLimit != null && positional > posLimit) {
-    _reportFlagLimit(gate, shape, '$positional positional', posLimit);
-  } else if (namedLimit != null && named > namedLimit) {
-    _reportFlagLimit(gate, shape, '$named named', namedLimit);
-  }
-}
-
-/// Reports a positional- or named-flag violation with its own [limit].
-void _reportFlagLimit(
-  FunctionGate gate,
-  FunctionShape shape,
-  String value,
-  int limit,
-) {
-  final name = shape.nameToken?.lexeme ?? 'function';
-  final range = shape.sourceRange;
-  final token = shape.nameToken;
-  final args = <Object>[name, value, limit];
-  if (range != null) {
-    gate.rule.reportAtSourceRange(range, arguments: args);
-  } else if (token != null && !token.isSynthetic) {
-    gate.rule.reportAtToken(token, arguments: args);
-  } else {
-    gate.rule.reportAtNode(shape.owner, arguments: args);
-  }
+  (gate.rule as PqtParameterGateRule).reportParameterCounts(
+    gate,
+    shape,
+    positional,
+    named,
+  );
 }
 
 /// Counts `(positional, named)` boolean-typed parameters of [parameters].
@@ -111,6 +65,7 @@ void _reportFlagLimit(
   var positional = 0;
   var named = 0;
   for (final parameter in parameters.parameters) {
+    if (isNamedField(parameter)) continue;
     final type = parameter.declaredFragment?.element.type;
     if (type != null && type.isDartCoreBool) {
       if (parameter.isNamed) {

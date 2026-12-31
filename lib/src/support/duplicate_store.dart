@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
 
 import 'fingerprint.dart';
+import 'scope_filter.dart';
 
 /// Scope predicate for store loads: true when the [String] argument —
 /// an absolute file path — sits inside the caller's current scope
@@ -61,6 +63,12 @@ class DuplicateStore {
   /// Whether full-project in-scope discovery has run for this load.
   bool _fullScanDone = false;
 
+  /// Timestamp of the last deleted/out-of-scope prune sweep.
+  DateTime? _lastPrune;
+
+  /// Minimum interval between same-session full prune sweeps.
+  static const Duration _pruneInterval = Duration(seconds: 5);
+
   /// The `min_tokens` the current load used; a change forces a reload.
   int _loadedMinTokens = 0;
 
@@ -83,9 +91,10 @@ class DuplicateStore {
     required int minTokens,
     String? exceptPath,
     InScopePredicate? inScope,
+    bool forcePrune = false,
   }) {
     if (_loaded && _loadedMinTokens == minTokens) {
-      _pruneDeletedOrOutOfScope(inScope);
+      _pruneIfDue(inScope, force: forcePrune);
       if (inScope != null && !_fullScanDone) {
         _fullScanDone = true;
         _scanMissingProjectFiles(minTokens, exceptPath, inScope);
@@ -97,6 +106,7 @@ class DuplicateStore {
     _loaded = true;
     _fullScanDone = inScope != null;
     _loadedMinTokens = minTokens;
+    _lastPrune = DateTime.now();
     _entries.clear();
     _index.clear();
     _loadEntries(minTokens, exceptPath, inScope);
@@ -106,9 +116,30 @@ class DuplicateStore {
     _applyEntriesToIndex();
   }
 
+  /// Throttled prune sweep so analyzing large projects stays linear rather
+  /// than checking every cached file on disk per analyzed file.
+  void _pruneIfDue(
+    /// Active scope predicate, or null to check existence only.
+    InScopePredicate? inScope, {
+
+    /// When true, bypasses [_pruneInterval] and prunes immediately.
+    bool force = false,
+  }) {
+    final now = DateTime.now();
+    final last = _lastPrune;
+    if (!force && last != null && now.difference(last) < _pruneInterval) {
+      return;
+    }
+    _lastPrune = now;
+    _pruneDeletedOrOutOfScope(inScope);
+  }
+
   /// Drops any loaded entry whose file no longer exists on disk or moved
   /// outside [inScope] (prevents renamed/deleted files from matching).
-  void _pruneDeletedOrOutOfScope(InScopePredicate? inScope) {
+  void _pruneDeletedOrOutOfScope(
+    /// Active scope predicate, or null to check existence only.
+    InScopePredicate? inScope,
+  ) {
     final stalePaths = <String>[
       for (final entry in _entries.values)
         if (!File(entry.path).existsSync() ||
@@ -125,12 +156,19 @@ class DuplicateStore {
   /// their entries so cold and warm runs produce identical results
   /// regardless of analysis order.
   void _scanMissingProjectFiles(
+    /// The k-gram window size in tokens.
     int minTokens,
+
+    /// File path skipped because the caller records it directly.
     String? exceptPath,
+
+    /// Scope predicate selecting project `.dart` files to index.
     InScopePredicate inScope,
   ) {
     final exceptKey = exceptPath == null ? null : _canonicalKey(exceptPath);
+    final excluded = _analyzerExcludes(rootPath);
     for (final file in _discoverDartFiles(Directory(rootPath))) {
+      if (_isAnalyzerExcluded(file.path, rootPath, excluded)) continue;
       if (!inScope(file.path)) continue;
       final key = _canonicalKey(file.path);
       if (exceptKey != null && key == exceptKey) continue;
@@ -166,7 +204,7 @@ class DuplicateStore {
         existing.minTokens == minTokens) {
       return; // unchanged content: nothing to do
     }
-    final grams = nonRepetitiveGrams(tokens, minTokens);
+    final grams = comparableGrams(tokens, minTokens);
     _removeFromIndex(existing?.grams);
     _addToIndex(grams);
     final entry = _Entry(
@@ -450,11 +488,20 @@ const Set<String> _ignoredDiscoveryDirs = <String>{
 };
 
 /// Recursively lists `.dart` files under [root], skipping build/cache
-/// directories; unreadable directories degrade to empty.
-List<File> _discoverDartFiles(Directory root) {
+/// directories and nested packages (subdirectories with a `pubspec.yaml`);
+/// unreadable directories degrade to empty.
+List<File> _discoverDartFiles(
+  /// Project root directory to scan recursively.
+  Directory root,
+) {
   final found = <File>[];
   if (!root.existsSync()) return found;
-  void walk(Directory dir) {
+
+  /// Walks [dir] adding `.dart` files into [found].
+  void walk(
+    /// Directory currently being enumerated.
+    Directory dir,
+  ) {
     List<FileSystemEntity> children;
     try {
       children = dir.listSync(followLinks: false);
@@ -463,7 +510,7 @@ List<File> _discoverDartFiles(Directory root) {
     }
     for (final entity in children) {
       if (entity is Directory) {
-        if (_ignoredDiscoveryDirs.contains(p.basename(entity.path))) continue;
+        if (_shouldSkipDiscoveryDir(entity)) continue;
         walk(entity);
       } else if (entity is File && entity.path.endsWith('.dart')) {
         found.add(entity);
@@ -474,6 +521,58 @@ List<File> _discoverDartFiles(Directory root) {
   walk(root);
   found.sort((a, b) => a.path.compareTo(b.path));
   return found;
+}
+
+/// Whether [dir] is a cache/build directory or a nested Dart package root.
+bool _shouldSkipDiscoveryDir(
+  /// Subdirectory under consideration during discovery.
+  Directory dir,
+) {
+  if (_ignoredDiscoveryDirs.contains(p.basename(dir.path))) return true;
+  return File(p.join(dir.path, 'pubspec.yaml')).existsSync();
+}
+
+/// Reads `analyzer: exclude:` patterns from [rootPath]'s
+/// `analysis_options.yaml`, degrading to empty when absent or malformed.
+List<String> _analyzerExcludes(
+  /// Project root holding `analysis_options.yaml`.
+  String rootPath,
+) {
+  final content = _readQuietly(p.join(rootPath, 'analysis_options.yaml'));
+  if (content == null) return const <String>[];
+  try {
+    final doc = loadYaml(content);
+    if (doc is! Map) return const <String>[];
+    final analyzer = doc['analyzer'];
+    if (analyzer is! Map) return const <String>[];
+    final exclude = analyzer['exclude'];
+    if (exclude is! List) return const <String>[];
+    return [
+      for (final entry in exclude)
+        if (entry is String) entry,
+    ];
+  } on Exception {
+    return const <String>[];
+  }
+}
+
+/// Whether [filePath] matches any pattern in [patterns] relative to [rootPath].
+bool _isAnalyzerExcluded(
+  /// Absolute candidate file path.
+  String filePath,
+
+  /// Project root path.
+  String rootPath,
+
+  /// Patterns read from `analyzer: exclude:`.
+  List<String> patterns,
+) {
+  if (patterns.isEmpty) return false;
+  final rel = p.relative(filePath, from: rootPath).replaceAll(r'\', '/');
+  for (final pattern in patterns) {
+    if (scopeMatches(pattern, rel)) return true;
+  }
+  return false;
 }
 
 /// Reads and parses one entry [file]; returns null when unreadable or
@@ -544,7 +643,7 @@ _Entry? _rescanEntry(
       path,
       minTokens,
       _FileStat(stableHash(text), _mtimeMs(path), _size(path)),
-      nonRepetitiveGrams(tokens, minTokens),
+      comparableGrams(tokens, minTokens),
     ),
   );
 }
@@ -586,19 +685,26 @@ String _canonicalKey(
   return Platform.isWindows ? canonical.toLowerCase() : canonical;
 }
 
+/// Bit width retained when formatting cache entry file names.
+const int _pathHashBits = 63;
+
+/// Hexadecimal radix for cache entry file names.
+const int _hexRadix = 16;
+
+/// Zero-padded hex width for cache entry file names.
+const int _pathHashHexWidth = 16;
+
 /// Hash-based entry file name: safe for paths with spaces, unicode, `#`
-/// and friends (PLAN section 7). The entry's real path lives inside the
-/// JSON. 63 bits (16 hex digits): a collision would overwrite one
-/// entry with another — astronomically unlikely and self-healing
-/// (both files re-record when next analyzed).
+/// and friends. The entry's real path lives inside the JSON. 63 bits
+/// (16 hex digits) — self-healing if a file ever needs re-recording.
 String _pathHash(
   /// File path to canonicalize and hash.
   String path,
 ) =>
     stableHash(_canonicalKey(path))
-        .toUnsigned(63)
-        .toRadixString(16)
-        .padLeft(16, '0');
+        .toUnsigned(_pathHashBits)
+        .toRadixString(_hexRadix)
+        .padLeft(_pathHashHexWidth, '0');
 
 /// Last modified time of [path] in epoch ms; null if stat failed.
 int? _mtimeMs(

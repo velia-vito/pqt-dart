@@ -264,6 +264,19 @@ class Impl extends Base {
     ]);
   }
 
+  void test_named_fields_and_copyWith_do_not_count() async {
+    await assertNoDiagnostics('''
+class Query {
+  const Query({this.isWhole = false, this.isExact = false});
+
+  final bool isWhole;
+  final bool isExact;
+
+  Query copyWith({bool? isWhole, bool? isExact}) => this;
+}
+''');
+  }
+
   void test_split_positional_and_named_flag_limits_clean() async {
     _useRule(
       FlagArgumentsRule(
@@ -326,6 +339,16 @@ void bad({bool a = false, bool b = false}) {}
           '2 named boolean parameters, exceeding the limit of 1',
         ],
       ),
+    ]);
+  }
+
+  void test_primary_constructor_is_measured() async {
+    _useLimit(1);
+    final source = '''
+class Flags(final bool a, final bool b);
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Flags'), 'Flags'.length),
     ]);
   }
 }

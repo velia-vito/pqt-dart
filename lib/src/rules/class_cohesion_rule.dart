@@ -1,9 +1,11 @@
+import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
 import 'class_gate.dart';
+import 'function_gate.dart';
 
 /// Reports class-like declarations whose LCOM4 (Hitz & Montazeri 1995)
 /// exceeds the configured limit (`class_cohesion.limit`, default 2).
@@ -46,9 +48,28 @@ void _checkCohesion(
   if (methods.isEmpty) return;
   final ownFields = _ownInstanceFields(own);
   if (ownFields.isEmpty) return;
-  final components = _countComponents(methods, own, ownFields);
+  final alone = _countComponents(methods, const [], own, ownFields);
+  if (alone <= gate.limit) return;
+  final helpers = _extensionMethodsOn(own, gate.context);
+  final components = _countComponents(methods, helpers, own, ownFields);
   reportClassWhenOver(gate, node, own, components);
 }
+
+/// Collects the methods of the extensions on [own] in its library. They work
+/// on the same private fields and may join methods that look unrelated.
+List<MethodDeclaration> _extensionMethodsOn(
+  /// The extended declaration's element.
+  InstanceElement own,
+
+  /// Gives access to all units of the library.
+  RuleContext context,
+) => [
+  for (final unit in context.allUnits)
+    for (final declaration in unit.unit.declarations)
+      if (declaration is ExtensionDeclaration &&
+          declaration.onClause?.extendedType.type?.element == own)
+        ..._methodsOf(declaration),
+];
 
 /// Collects the names of [own]'s real (non-static, non-enum-constant,
 /// non-getter/setter) instance fields.
@@ -71,10 +92,19 @@ Set<String> _ownInstanceFields(
 }
 
 /// Counts connected components (true LCOM4) of [methods] joined by shared
-/// [ownFields] accesses OR direct method-to-method calls within [own].
+/// [ownFields] accesses OR direct method/getter/setter calls within [own].
+///
+/// Members without a body (`external`, abstract) cannot touch a field, so a
+/// component made only of them says nothing about cohesion and is not
+/// counted. They still connect the methods that call them, and so do
+/// [helpers]. An `@override` that touches nothing of the declaration is not
+/// counted either: it answers a question that the supertype asks.
 int _countComponents(
   /// Instance methods of the declaration.
-  List<MethodDeclaration> methods,
+  List<MethodDeclaration> members,
+
+  /// Methods from outside that connect members, but are none themselves.
+  List<MethodDeclaration> helpers,
 
   /// The owning declaration element.
   InstanceElement own,
@@ -82,15 +112,7 @@ int _countComponents(
   /// Names of eligible own instance fields.
   Set<String> ownFields,
 ) {
-  final byField = <String, List<int>>{};
-  final methodIndex = <MethodElement, int>{};
-  for (var i = 0; i < methods.length; i++) {
-    final el = methods[i].declaredFragment?.element;
-    if (el is MethodElement) methodIndex[el] = i;
-    for (final name in _accessedFields(methods[i], own, ownFields)) {
-      byField.putIfAbsent(name, () => <int>[]).add(i);
-    }
-  }
+  final methods = [...members, ...helpers];
   final parent = List<int>.generate(
     methods.length,
     (
@@ -98,38 +120,99 @@ int _countComponents(
       int i,
     ) => i,
   );
-  for (final indices in byField.values) {
-    for (var k = 1; k < indices.length; k++) {
-      _union(parent, indices[0], indices[k]);
-    }
-  }
+  final touching = _linkByFields(methods, own, ownFields, parent);
+  _linkByCalls(methods, parent);
+  final sizes = <int, int>{};
   for (var i = 0; i < methods.length; i++) {
-    _linkMethodCalls(methods[i], i, methodIndex, parent);
+    final root = _find(parent, i);
+    sizes[root] = (sizes[root] ?? 0) + 1;
   }
-  return <int>{for (var i = 0; i < parent.length; i++) _find(parent, i)}.length;
+  return <int>{
+    for (var i = 0; i < members.length; i++)
+      if (_showsCohesion(
+        members[i],
+        isLinked: touching.contains(i) || sizes[_find(parent, i)]! > 1,
+      ))
+        _find(parent, i),
+  }.length;
 }
 
-/// Unions [callerIndex] with every own instance method invoked in [method].
-void _linkMethodCalls(
-  MethodDeclaration method,
-  int callerIndex,
-  Map<MethodElement, int> methodIndex,
+/// Unions the [methods] that access the same field, and returns the indices of
+/// those that access any.
+Set<int> _linkByFields(
+  /// Methods to connect.
+  List<MethodDeclaration> methods,
+
+  /// The owning declaration element.
+  InstanceElement own,
+
+  /// Names of eligible own instance fields.
+  Set<String> ownFields,
+
+  /// Union-find parent array.
   List<int> parent,
 ) {
-  void walk(AstNode node) {
-    if (node is MethodInvocation) {
-      final target = node.methodName.element;
-      if (target is MethodElement) {
-        final calleeIndex = methodIndex[target];
-        if (calleeIndex != null) _union(parent, callerIndex, calleeIndex);
-      }
-    } else if (node is SimpleIdentifier) {
-      final target = node.element;
-      if (target is MethodElement) {
-        final calleeIndex = methodIndex[target];
-        if (calleeIndex != null) _union(parent, callerIndex, calleeIndex);
-      }
+  final firstWith = <String, int>{};
+  final touching = <int>{};
+  for (var i = 0; i < methods.length; i++) {
+    for (final name in _accessedFields(methods[i], own, ownFields)) {
+      _union(parent, firstWith.putIfAbsent(name, () => i), i);
+      touching.add(i);
     }
+  }
+  return touching;
+}
+
+/// Unions the [methods] that call each other.
+void _linkByCalls(
+  /// Methods to connect.
+  List<MethodDeclaration> methods,
+
+  /// Union-find parent array.
+  List<int> parent,
+) {
+  final memberIndex = <ExecutableElement, int>{};
+  for (var i = 0; i < methods.length; i++) {
+    final element = methods[i].declaredFragment?.element;
+    if (element != null) memberIndex[element] = i;
+  }
+  for (var i = 0; i < methods.length; i++) {
+    _linkMethodCalls(methods[i], i, memberIndex, parent);
+  }
+}
+
+/// Whether a component that [member] is in counts: the member has a body, and
+/// is not just an answer to the supertype.
+bool _showsCohesion(
+  /// Instance method of the declaration.
+  MethodDeclaration member, {
+
+  /// Whether it touches a field or is connected to another member.
+  required bool isLinked,
+}) =>
+    member.body is! EmptyFunctionBody &&
+    (isLinked || !hasOverrideAnnotation(member));
+
+/// Unions [callerIndex] with every own instance member invoked in [method].
+void _linkMethodCalls(
+  /// Method whose subtree is scanned for intra-class calls.
+  MethodDeclaration method,
+
+  /// Index of [method] in the union-find array.
+  int callerIndex,
+
+  /// Lookup from own [ExecutableElement] (methods/getters/setters) to index.
+  Map<ExecutableElement, int> memberIndex,
+
+  /// Union-find parent array.
+  List<int> parent,
+) {
+  /// Walks [node] uniting [callerIndex] with any called own member.
+  void walk(
+    /// Current AST node being inspected.
+    AstNode node,
+  ) {
+    _linkNodeCall(node, callerIndex, memberIndex, parent);
     if (node != method && isClassLikeDeclaration(node)) return;
     for (final child in node.childEntities.whereType<AstNode>()) {
       walk(child);
@@ -137,6 +220,35 @@ void _linkMethodCalls(
   }
 
   walk(method);
+}
+
+/// Unions [callerIndex] with [node]'s targets that are own instance members.
+///
+/// The name on the left of an assignment resolves to no element of its own;
+/// the setter it calls is on the enclosing assignment or increment.
+void _linkNodeCall(
+  /// Candidate AST node (method invocation, getter/tear-off identifier, or
+  /// assignment).
+  AstNode node,
+
+  /// Index of the calling method.
+  int callerIndex,
+
+  /// Lookup from own [ExecutableElement] to union-find index.
+  Map<ExecutableElement, int> memberIndex,
+
+  /// Union-find parent array.
+  List<int> parent,
+) {
+  final target = switch (node) {
+    MethodInvocation() => node.methodName.element,
+    SimpleIdentifier() => node.element,
+    CompoundAssignmentExpression() => node.writeElement,
+    _ => null,
+  };
+  if (target is! ExecutableElement) return;
+  final calleeIndex = memberIndex[target];
+  if (calleeIndex != null) _union(parent, callerIndex, calleeIndex);
 }
 
 /// Collects names of [own]'s instance fields accessed inside [method].

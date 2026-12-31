@@ -64,13 +64,13 @@ which are fatal by default).
 | `pqt_response_for_class` | distinct methods a declaration responds to (own + called) | ≤ 50 |
 | `pqt_flag_arguments` | boolean-typed parameters per function (`@override` members exempt) | ≤ 1 |
 | `pqt_debt_markers` | debt-marker comments per file (TODO/FIXME/HACK/XXX, case-sensitive, word-boundary) | ≤ 10 |
-| `pqt_ignore_budget` | inline `// ignore:` directives per file (`pqt_only: true` by default) | ≤ 0 |
+| `pqt_ignore_budget` | inline `// ignore:` directives per file (`pqt_only: true` by default) | ≤ 3 |
 | `pqt_magic_numbers` | unnamed non-trivial numeric literals per function | ≤ 0 |
 | `pqt_await_in_loop` | awaits inside loops per function (loop headers excluded) | ≤ 0 (any) |
 | `pqt_sync_in_async` | blocking sync `dart:io` calls inside `async` functions | ≤ 0 (any) |
 | `pqt_unawaited_dependency` | unawaited `Future` calls in sync code or before dependent statements | ≤ 0 (any) |
 | `pqt_swallowed_errors` | swallowed exceptions (empty catch) per function | ≤ 0 (any) |
-| `pqt_duplication` | duplicated-token share per file (k-gram fingerprints, cross-file and in-file) | ≤ 5.0% |
+| `pqt_duplication` | removable duplicated-token share per file (k-gram fingerprints, cross-file and in-file) | ≤ 5.0% |
 
 Numeric gates fire when the metric EXCEEDS the limit — except
 `pqt_maintainability_index`, where the gate fires BELOW the limit.
@@ -118,9 +118,15 @@ value [1][2].
 
 Per class-like declaration, the number of distinct OTHER class-like elements
 it references, via resolved elements: every `NamedType`, instance creation,
-dot shorthand, and extension `on` type, with `dart:core` types excluded
-(`int`, `String`, `List`, …). Member bodies and nested functions count
-toward the enclosing declaration.
+dot shorthand, and extension `on` type, with everything `dart:core` provides
+excluded (`int`, `String`, `List`, …, and the re-exported `Future` and
+`Stream`). Member bodies and nested functions count toward the enclosing
+declaration.
+
+Flutter's own types do not count either (`flutter`, `flutter_test`,
+`material_ui`, `cupertino_ui`, `dart:ui`): a `build` method names one for every
+row, gap and text. A sealed type counts once together with its cases, because
+Dart asks for all of them wherever the type is taken apart.
 
 Options: `enabled`, `limit`.
 
@@ -143,8 +149,10 @@ McCabe cyclomatic complexity: 1 + the number of decisions. Each `if`
 (every `else if` is its own `if`), each loop kind, each `case` label, each
 `catch`, each ternary, each `&&`/`||` occurrence, each `??`, and each
 switch-expression arm adds +1; plain `else`, `default`, `finally` and `??=`
-add nothing. Closures fold into the enclosing named function; nested named
-functions measure independently.
+add nothing. A switch over an enum or a sealed type is one decision, plus one
+per guarded arm: Dart asks for an arm per value, and McCabe himself excepts a
+selection of independent cases from the limit [4]. Closures fold into the
+enclosing named function; nested named functions measure independently.
 
 Options: `enabled`, `limit`.
 
@@ -165,8 +173,11 @@ team-dependent [6]; 10 is the conservative published anchor.
 Total formal-parameter count — required, optional positional and named.
 Getters and setters never report. `@override` members are exempt: an
 override's parameter list is dictated by the base-class signature, so
-gating it would demand an API change the override cannot make alone. Every
-function expression is measured on its own parameters, wherever it appears.
+gating it would demand an API change the override cannot make alone. Named
+parameters that only fill a field (`this.x`, `super.x`) do not count, and
+`copyWith` is exempt: a data type or a widget has one per field, each named
+where it is given. Positional ones count, since their order can be mixed up.
+Every function expression is measured on its own parameters, wherever it appears.
 
 Options: `enabled`, `limit`, optional `positional_limit`, optional `named_limit`.
 
@@ -391,9 +402,15 @@ LCOM4 (Hitz & Montazeri 1995) per class-like declaration: the graph's
 nodes are the declaration's own instance methods (getters, setters,
 operators included; statics excluded), two methods are connected when they
 access the SAME real instance field OR when one directly calls/references
-the other, and LCOM4 is the number of connected components. Synthetic
-fields created for explicit getters/setters are filtered out, so extensions
-and stateless classes carry no cohesion signal and are skipped.
+the other (setter calls through an assignment included), and LCOM4 is the
+number of connected components. Members without a body (`external`, abstract)
+cannot touch a field, so they connect their callers but are not components of
+their own. Neither is an `@override` that touches nothing of the declaration,
+such as `bool get isSupported => true`: it answers a question of the supertype.
+Extensions in the same library work on the same private fields, so they connect
+members too. Synthetic fields created for explicit getters/setters are filtered
+out, so extensions and stateless classes carry no cohesion signal and are
+skipped.
 
 Options: `enabled`, `limit`.
 
@@ -437,7 +454,8 @@ default; 50 is the looser published anchor.
 Boolean-typed parameters per function, counted by RESOLVED element type:
 nullable `bool?` counts, typedef'd booleans count, field formals count
 through the field's type; containers (`List<bool>`) and function types do
-not. `@override` members are exempt (signature dictated by the supertype).
+not. `@override` members are exempt (signature dictated by the supertype), and
+so are `copyWith` and named parameters that only fill a field.
 
 Options: `enabled`, `limit`, optional `positional_limit`, optional `named_limit`.
 
@@ -481,12 +499,13 @@ calibration is empirical: the worst observed real-world file density is
 headroom over the worst observed file while still alarming when markers
 accumulate past every real-world sample.
 
-### `pqt_ignore_budget` — default 0 (zero allowed)
+### `pqt_ignore_budget` — default 3
 
 Counts inline `// ignore:` and `// ignore_for_file:` comment directives per
 file (doc comments and string literals are never counted). When `pqt_only`
 is `true` (default), counts only suppressions targeting `pqt_dart/` or
-`pqt_*` codes.
+`pqt_*` codes. The default of 3 preserves a small per-file escape hatch;
+set `limit: 0` to forbid suppressions entirely.
 
 Options: `enabled`, `limit`, `pqt_only` (bool, default `true`).
 
@@ -494,16 +513,19 @@ Options: `enabled`, `limit`, `pqt_only` (bool, default `true`).
 gates:
   ignore_budget:
     enabled: true
-    limit: 0
+    limit: 3
     pqt_only: true
 ```
 
 ### `pqt_magic_numbers` — default 0 (zero allowed)
 
 Flags unnamed non-trivial numeric literals (`IntegerLiteral`/`DoubleLiteral`)
-inside function bodies. Exempts trivial constants (`-1`, `0`, `1`, `2`,
-`-1.0`, `0.0`, `1.0`), `const`/`final` variable initializers, `const`
-constructors/literals, annotations, enum constants, and parameter defaults.
+inside function bodies and closures. Exempts trivial constants (`-1`, `0`,
+`1`, `2`, `-1.0`, `0.0`, `1.0`), `const`/`final` variable initializers
+(including constructor calls like `final timeout = Duration(seconds: 30);`),
+`const` constructors/literals, annotations, enum constants, and parameter
+defaults. Test files (`test/`, `integration_test/`, `test_driver/`) are not
+measured: numbers there are test data and expected results.
 
 Options: `enabled`, `limit`.
 
@@ -521,7 +543,20 @@ function hits a loop (for, for-in, while, do-while, collection-for) before
 any function boundary. Once-per-loop header expressions (a `for-in`
 iterable like `for (final x in await load())` and a C-style `for`
 initializer) are excluded. A `for await` loop's implicit await counts when
-nested inside another loop.
+nested inside another loop. Test files are not measured.
+
+Only loops whose steps might be independent count, judged by the innermost
+loop around the `await`. `Future.wait` could not replace a loop when
+
+* the next step is not known yet (`while`, `do`, `await for`);
+* a step can end the loop (`break`, `return`) or yields a value;
+* a step uses what an earlier one changed: a variable or field from outside
+  the loop that an awaited call or a condition reads;
+* a step awaits a call only for its effect on an object that all steps share
+  (`await session.insert(line)`), or awaits `Future.delayed`.
+
+The fourth point also lets independent writes to one object pass; the gate
+prefers missing those to advising a reordering that breaks something.
 
 Options: `enabled`, `limit`.
 
@@ -540,9 +575,15 @@ look" — and `limit: 0` is legal at this gate.
 
 ### `pqt_sync_in_async` — default 0 (zero allowed)
 
-Flags blocking synchronous `dart:io` calls (`*Sync` methods and `sleep`,
-matched by resolved `dart:io` library URI) inside `async` or `async*`
-function bodies.
+Flags heavy blocking synchronous `dart:io` calls (`*Sync` data/mutation
+methods and `sleep`, matched by resolved `dart:io` library URI) inside
+`async` or `async*` function bodies. Cheap metadata calls recommended by
+Dart's `avoid_slow_async_io` lint (`existsSync`, `statSync`, `typeSync`,
+`isFileSync`, `isDirectorySync`, `isLinkSync`, `lastModifiedSync`,
+`lastAccessedSync`, `lengthSync`) are exempt. Test files (`test/`,
+`integration_test/`, `test_driver/`) are not measured: nothing else waits for
+the event loop there, and inside `testWidgets` asynchronous file access never
+finishes.
 
 Options: `enabled`, `limit`.
 
@@ -560,7 +601,9 @@ calling a `Future`-returning function from synchronous code without
 returning/assigning/wrapping in `dart:async`'s `unawaited(...)`, or firing
 an unawaited `Future` inside an `async` function when subsequent statements
 in the same block touch the same receiver, variable, parameter, or field
-before it can return.
+before it can return. A `Future` that is kept in a variable and awaited further
+down runs alongside the code in between on purpose; that code may read the same
+state, but not assign to it or call methods on it.
 
 Options: `enabled`, `limit`.
 
@@ -577,7 +620,10 @@ A catch clause SWALLOWS the exception when its body is empty or
 comment-only, or it declares an exception parameter that is never used AND
 the body contains no `throw`/`rethrow` (closure-aware: a throw inside a
 closure counts only when that closure is lexically invoked). Usage is
-resolution-based, so deferred uses inside nested closures count.
+resolution-based, so deferred uses inside nested closures count. An empty body
+is accepted when the clause names the one exception it is for (`on NotFound`,
+not `on Exception`, `on Error` or `on Object`) and a comment in it says why
+nothing has to be done.
 
 Options: `enabled`, `limit`.
 
@@ -599,7 +645,25 @@ The duplicated-token share per file. The file is tokenized into the
 analyzer's non-comment token chain; every window of `min_tokens` (default
 50) consecutive tokens is hashed (FNV-1a 64-bit). A window is a clone when
 another analyzed file shares the gram (cross-file, through `.pqt-cache/`)
-or the file repeats it itself (in-file copy-paste). Share = duplicated
+or the file repeats it itself (in-file copy-paste).
+
+What fires is duplication that can be removed:
+
+* **Repeated control flow**: windows with branches, loops or error handling
+  match when their keywords, literals and punctuation do, whatever the
+  identifiers.
+* **Renamed copies**: straight-line windows match when one turns into the
+  other by renaming identifiers consistently. The same shape with values
+  passed on differently is no copy.
+
+What Dart, a supertype or a framework dictates is never compared: enum values,
+fields without initializers, constructors without a body, `==`, `hashCode`,
+`toString`, `toJson`, `fromJson`, `copyWith`, getters that only forward to
+another member, one-expression functions that only copy an object field by
+field, members without a body (`external`, abstract), and the signature of an
+`@override`. The body of an override is compared.
+
+Those tokens still count toward the total. Share = duplicated
 tokens / total tokens × 100, reported once per file at the first duplicated
 token, with the duplicated regions grouped by their containing functions.
 
@@ -711,7 +775,7 @@ set, `public_member_api_docs` is opt-in.)
 
 This repository analyzes itself: `analysis_options.yaml` wires the plugin
 with `paths: [lib]` and product defaults, so every gate runs on the
-plugin's own source at product strictness. `lib/` passes all 18 gates
+plugin's own source at product strictness. `lib/` passes all 23 gates
 with 0 findings and 0 `// ignore:` suppressions.
 
 Run the full local gate suite (matching CI: format, single-target

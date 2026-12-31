@@ -272,6 +272,54 @@ class Impl extends Base {
     ]);
   }
 
+  void test_named_fields_and_copyWith_do_not_count() async {
+    await assertNoDiagnostics('''
+class Base {
+  const Base({this.a});
+
+  final int? a;
+}
+
+class Look extends Base {
+  const Look({
+    super.a,
+    required this.b,
+    required this.c,
+    this.d,
+    this.e,
+    this.f,
+  });
+
+  final int b;
+  final int c;
+  final int? d;
+  final int? e;
+  final int? f;
+
+  Look copyWith({int? a, int? b, int? c, int? d, int? e, int? f}) => this;
+}
+''');
+  }
+
+  void test_positional_fields_still_count() async {
+    // Without names, their order can be mixed up.
+    final source = '''
+class Place {
+  const Place(this.a, this.b, this.c, this.d, this.e, this.f);
+
+  final int a;
+  final int b;
+  final int c;
+  final int d;
+  final int e;
+  final int f;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Place('), 'Place'.length),
+    ]);
+  }
+
   void test_split_positional_and_named_limits_clean() async {
     _useRule(
       ArgumentCountRule(
@@ -332,6 +380,16 @@ void cfg({int a = 0, int b = 0, int c = 0}) {}
         'cfg'.length,
         messageContainsAll: ['3 named parameters, exceeding the limit of 2'],
       ),
+    ]);
+  }
+
+  void test_primary_constructor_is_measured() async {
+    _useLimit(2);
+    final source = '''
+class Point(final int x, final int y, final int z);
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Point'), 'Point'.length),
     ]);
   }
 }

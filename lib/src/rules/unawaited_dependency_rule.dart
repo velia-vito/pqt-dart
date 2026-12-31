@@ -48,28 +48,45 @@ class UnawaitedDependencyRule extends PqtFunctionRule {
 }
 
 /// Checks [shape]'s body for async-in-sync and dependent unawaited calls.
-void _checkUnawaitedDependency(FunctionGate gate, FunctionShape shape) {
+void _checkUnawaitedDependency(
+  /// Active gate state.
+  FunctionGate gate,
+
+  /// Measured function shape.
+  FunctionShape shape,
+) {
   final body = shape.body;
   if (body == null) return;
+  if (_isNamedVoidCallback(shape.owner)) return;
   final isAsync = isAsyncBody(body);
-  final ownFn = shape.owner is FunctionDeclaration
-      ? (shape.owner as FunctionDeclaration).functionExpression
-      : null;
-  final occurrences = <AstNode>[];
-  walkSameFunctionScope(body, ownFn, (node) {
-    if (node is! MethodInvocation && node is! FunctionExpressionInvocation) {
-      return;
-    }
-    final expr = node as Expression;
-    if (_isHazard(expr, isAsync: isAsync)) {
-      occurrences.add(expr);
-    }
-  });
+  final occurrences = collectNodesInBody(
+    body,
+    shape.owner,
+    (
+      /// Candidate AST node in the function body.
+      AstNode node,
+    ) =>
+        (node is MethodInvocation || node is FunctionExpressionInvocation) &&
+        _isHazard(node as Expression, isAsync: isAsync),
+  );
   reportFunctionOccurrences(gate, shape, occurrences);
 }
 
+/// Whether [owner] is a closure passed directly as a named callback argument
+/// (e.g. Flutter's `onPressed: () { Navigator.push(...); }`).
+bool _isNamedVoidCallback(
+  /// Function-like AST node being checked.
+  AstNode owner,
+) => owner is FunctionExpression && owner.parent is NamedArgument;
+
 /// Whether [expr] is an unawaited async call with an ordering hazard.
-bool _isHazard(Expression expr, {required bool isAsync}) {
+bool _isHazard(
+  /// Candidate invocation expression.
+  Expression expr, {
+
+  /// Whether the enclosing function body is async.
+  required bool isAsync,
+}) {
   if (isFireAndForgetFutureCall(expr)) {
     if (!isAsync) return true;
     return hasDependentStatementAfter(expr, followingStatements(expr));

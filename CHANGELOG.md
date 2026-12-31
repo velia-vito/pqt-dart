@@ -19,8 +19,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dart 3.13 `PrimaryConstructorDeclaration` support in `function_gate` and
   `function_scope`.
 
+### Changed
+
+- `pqt_duplication` reports only duplication that can be removed. Code that
+  Dart, a supertype or a framework dictates (data-type members, bodiless
+  members, `@override` signatures) is never compared, and straight-line code
+  matches only when identifiers are renamed consistently. Repeated control
+  flow still matches whatever the identifiers (fingerprint v5).
+- `pqt_magic_numbers` and `pqt_sync_in_async` no longer measure test files
+  (`test/`, `integration_test/`, `test_driver/`).
+- `pqt_await_in_loop` counts only loops whose steps might be independent, and
+  no longer measures test files.
+- `pqt_argument_count` and `pqt_flag_arguments` no longer count named
+  parameters that only fill a field, and leave `copyWith` out.
+- `pqt_coupling` no longer counts Flutter's types, and counts a sealed type
+  once together with its cases.
+- `pqt_class_cohesion` leaves out overrides that touch nothing of the
+  declaration, and lets extensions of the same library connect members.
+- `pqt_unawaited_dependency` accepts code that only reads the same state while a
+  kept `Future` runs, if that is awaited further down.
+- `pqt_swallowed_errors` accepts an empty clause that names one certain
+  exception and explains itself in a comment.
+- `pqt_cyclomatic_complexity` (and with it `pqt_maintainability_index`) counts
+  a switch over an enum or a sealed type as one decision, plus one per guard.
+
 ### Fixed
 
+- `pqt_coupling`: no longer counts `Future` and `Stream`, which `dart:core`
+  re-exports.
+- `pqt_class_cohesion`: assigning to an own setter connects the two members,
+  and members without a body are no longer components of their own.
 - `pqt_duplication`: full-scope cold discovery, same-session pruning of
   deleted/out-of-scope files, persistence of rescanned entries to disk, and
   skipping uniform repetitive declaration/list windows (fingerprint v3).

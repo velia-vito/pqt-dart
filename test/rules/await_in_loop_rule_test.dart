@@ -162,9 +162,10 @@ Future<void> f() async {
 
   // All loop kinds count (probe-verified loop node types).
 
-  void test_await_in_while_loop_fires() async {
+  void test_await_in_while_loop_is_clean() async {
     _useLimit(0);
-    final source = '''
+    // Whether there is a next step is only known after this one.
+    await assertNoDiagnostics('''
 import 'dart:async';
 
 final xs = [1];
@@ -176,15 +177,13 @@ Future<void> f() async {
     await g(1);
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('await g(1)'), 'await g(1)'.length),
-    ]);
+''');
   }
 
-  void test_await_in_do_while_loop_fires() async {
+  void test_await_in_do_while_loop_is_clean() async {
     _useLimit(0);
-    final source = '''
+    // Whether there is a next step is only known after this one.
+    await assertNoDiagnostics('''
 import 'dart:async';
 
 final xs = [1];
@@ -196,10 +195,7 @@ Future<void> f() async {
     await g(1);
   } while (xs.isNotEmpty);
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('await g(1)'), 'await g(1)'.length),
-    ]);
+''');
   }
 
   void test_await_in_collection_for_fires() async {
@@ -434,6 +430,310 @@ class C {
   }
 }
 ''');
+  }
+
+  // Loops whose steps have to run in order are no findings: Future.wait
+  // could not replace them.
+
+  void test_loop_that_can_leave_early_is_clean() async {
+    await assertNoDiagnostics('''
+final xs = [1];
+
+class Store {
+  Future<int> read(int i) async => i;
+
+  Future<void> write(int i) async {}
+}
+
+Future<int?> firstOver(Store store, int most) async {
+  for (final x in xs) {
+    if (await store.read(x) > most) return x;
+  }
+  return null;
+}
+
+Future<void> until(Store store, int most) async {
+  for (final x in xs) {
+    final value = await store.read(x);
+    if (value > most) break;
+  }
+}
+''');
+  }
+
+  void test_break_of_an_inner_switch_does_not_leave_the_loop() async {
+    final source = '''
+final xs = [1];
+
+class Store {
+  Future<int> read(int i) async => i;
+
+  Future<void> write(int i) async {}
+}
+
+Future<void> f(Store store) async {
+  for (final x in xs) {
+    final value = await store.read(x);
+    switch (value) {
+      case 1:
+        print(value);
+        break;
+    }
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('await store.read(x)'), 'await store.read(x)'.length),
+    ]);
+  }
+
+  void test_generator_is_clean() async {
+    await assertNoDiagnostics('''
+final xs = [1];
+
+class Store {
+  Future<int> read(int i) async => i;
+
+  Future<void> write(int i) async {}
+}
+
+Stream<int> f(Store store) async* {
+  for (final x in xs) {
+    yield await store.read(x);
+  }
+}
+''');
+  }
+
+  void test_step_that_uses_the_last_result_is_clean() async {
+    await assertNoDiagnostics('''
+final xs = [1];
+
+class Store {
+  Future<int> read(int i) async => i;
+
+  Future<void> write(int i) async {}
+}
+
+Future<int> f(Store store) async {
+  var root = 0;
+  for (final x in xs) {
+    root = await store.read(root + x);
+  }
+  return root;
+}
+''');
+  }
+
+  void test_step_that_checks_what_was_collected_is_clean() async {
+    await assertNoDiagnostics('''
+final xs = [1];
+
+class Store {
+  Future<int> read(int i) async => i;
+
+  Future<void> write(int i) async {}
+}
+
+Future<List<int>> f(Store store) async {
+  final batch = <int>[];
+  for (final x in xs) {
+    batch.add(await store.read(x));
+    if (batch.length > 9) batch.clear();
+  }
+  return batch;
+}
+''');
+  }
+
+  void test_collecting_independent_results_fires() async {
+    // The list is only filled: Future.wait returns the same one.
+    final source = '''
+final xs = [1];
+
+class Store {
+  Future<int> read(int i) async => i;
+
+  Future<void> write(int i) async {}
+}
+
+Future<List<int>> f(Store store) async {
+  final out = <int>[];
+  for (final x in xs) {
+    out.add(await store.read(x));
+  }
+  return out;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('await store.read(x)'), 'await store.read(x)'.length),
+    ]);
+  }
+
+  void test_summing_independent_results_fires() async {
+    final source = '''
+final xs = [1];
+
+class Store {
+  Future<int> read(int i) async => i;
+
+  Future<void> write(int i) async {}
+}
+
+Future<int> f(Store store) async {
+  var sum = 0;
+  for (final x in xs) {
+    sum += await store.read(x);
+  }
+  return sum;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('await store.read(x)'), 'await store.read(x)'.length),
+    ]);
+  }
+
+  void test_effects_on_a_shared_object_are_clean() async {
+    // Writes to one store, whose order may matter.
+    await assertNoDiagnostics('''
+final xs = [1];
+
+class Store {
+  Future<int> read(int i) async => i;
+
+  Future<void> write(int i) async {}
+}
+
+class Desk {
+  final Store store = Store();
+
+  Future<void> save(int i) async {}
+
+  Future<void> all() async {
+    for (final x in xs) {
+      await store.write(x);
+    }
+    for (final x in xs) {
+      await save(x);
+    }
+  }
+}
+''');
+  }
+
+  void test_effects_on_an_object_of_the_step_fire() async {
+    final source = '''
+final xs = [1];
+
+class Store {
+  Future<int> read(int i) async => i;
+
+  Future<void> write(int i) async {}
+}
+
+Future<void> f(List<Store> stores) async {
+  for (final store in stores) {
+    await store.write(1);
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('await store.write(1)'),
+        'await store.write(1)'.length,
+      ),
+    ]);
+  }
+
+  void test_change_of_an_object_of_the_step_does_not_tie_steps() async {
+    final source = '''
+class Item {
+  int size = 0;
+}
+
+Future<int> read(int i) async => i;
+
+Future<void> f(List<Item> items) async {
+  for (final item in items) {
+    item.size = await read(item.size);
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('await read(item.size)'),
+        'await read(item.size)'.length,
+      ),
+    ]);
+  }
+
+  void test_pause_between_steps_is_clean() async {
+    await assertNoDiagnostics('''
+final xs = [1];
+
+Future<void> f() async {
+  for (final x in xs) {
+    print(x);
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+''');
+  }
+
+  void test_steps_of_a_stream_are_clean() async {
+    await assertNoDiagnostics('''
+final xs = [1];
+
+class Store {
+  Future<int> read(int i) async => i;
+
+  Future<void> write(int i) async {}
+}
+
+Future<void> f(Store store, Stream<int> values) async {
+  await for (final x in values) {
+    print(await store.read(x));
+  }
+}
+''');
+  }
+
+  void test_loop_bounded_by_what_it_changes_is_clean() async {
+    await assertNoDiagnostics('''
+final xs = [1];
+
+class Store {
+  Future<int> read(int i) async => i;
+
+  Future<void> write(int i) async {}
+}
+
+Future<void> f(Store store, List<int> queue) async {
+  for (var i = 0; i < queue.length; i++) {
+    queue.add(await store.read(i));
+  }
+}
+''');
+  }
+
+  void test_test_files_are_not_measured() async {
+    final path = '$testPackageTestPath/a_test.dart';
+    newFile(path, '''
+final xs = [1];
+
+class Store {
+  Future<int> read(int i) async => i;
+
+  Future<void> write(int i) async {}
+}
+
+Future<void> f(Store store) async {
+  for (final x in xs) {
+    print(await store.read(x));
+  }
+}
+''');
+    await assertNoDiagnosticsInFile(path);
   }
 
   void test_disabled_gate_is_quiet() async {

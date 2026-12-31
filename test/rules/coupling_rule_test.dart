@@ -7,6 +7,7 @@ import 'package:test_reflective_loader/test_reflective_loader.dart';
 void main() {
   defineReflectiveSuite(() {
     defineReflectiveTests(CouplingRuleTest);
+    defineReflectiveTests(CouplingRuleFlutterTest);
   });
 }
 
@@ -201,6 +202,86 @@ class Subject {
 ''');
   }
 
+  // `Future` and `Stream` are declared in dart:async but re-exported by
+  // dart:core, so they are core types too. Other dart: types still count.
+
+  void test_types_reexported_by_core_are_excluded() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Only {}
+
+class Subject {
+  Only? a;
+
+  Future<int>? b;
+
+  Stream<int>? c;
+}
+''');
+  }
+
+  void test_other_sdk_types_still_count() async {
+    _useLimit(1);
+    final source = '''
+import 'dart:async';
+
+class Only {}
+
+class Subject {
+  Only? a;
+
+  Completer<int>? b;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Subject'), 'Subject'.length),
+    ]);
+  }
+
+  // A sealed type and its cases count as one: Dart asks for every case
+  // wherever the type is taken apart.
+
+  void test_sealed_type_counts_once_with_its_cases() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+sealed class Node {}
+
+sealed class Inner extends Node {}
+
+class Leaf extends Node {}
+
+class Branch extends Inner {}
+
+class Root extends Inner {}
+
+class Subject {
+  int size(Node node) => switch (node) {
+    Leaf() => 1,
+    Branch() => 2,
+    Root() => 3,
+  };
+}
+''');
+  }
+
+  void test_subtypes_of_an_open_type_count_each() async {
+    _useLimit(2);
+    final source = '''
+abstract class Node {}
+
+class Leaf extends Node {}
+
+class Branch extends Node {}
+
+class Subject {
+  bool isLeaf(Node node) => node is Leaf || node is! Branch;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Subject'), 'Subject'.length),
+    ]);
+  }
+
   void test_generic_type_parameters_do_not_count() async {
     _useLimit(1);
     await assertNoDiagnostics('''
@@ -390,5 +471,60 @@ class Subject {
   T2? b;
 }
 ''');
+  }
+}
+
+/// Widgets, with Flutter available.
+@reflectiveTest
+class CouplingRuleFlutterTest extends AnalysisRuleTest {
+  @override
+  bool get addFlutterPackageDep => true;
+
+  @override
+  void setUp() {
+    rule = CouplingRule(couplingConfigWithLimit(1));
+    super.setUp();
+  }
+
+  void test_flutter_types_do_not_count() async {
+    await assertNoDiagnostics('''
+import 'package:flutter/widgets.dart';
+
+class Model {}
+
+class Panel extends StatelessWidget {
+  const Panel(this.model);
+
+  final Model model;
+
+  @override
+  Widget build(BuildContext context) =>
+      Column(children: [Text('a'), Container(), Row(children: [])]);
+}
+''');
+  }
+
+  void test_own_types_still_count_in_a_widget() async {
+    final source = '''
+import 'package:flutter/widgets.dart';
+
+class Model {}
+
+class Store {}
+
+class Panel extends StatelessWidget {
+  const Panel(this.model, this.store);
+
+  final Model model;
+
+  final Store store;
+
+  @override
+  Widget build(BuildContext context) => Text('a');
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Panel'), 'Panel'.length),
+    ]);
   }
 }

@@ -2,10 +2,11 @@ import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/source/line_info.dart';
 import 'package:analyzer/source/source_range.dart';
 
+import '../pqt_config_access.dart';
 import '../support/rule_scaffold.dart';
 import 'function_scope.dart';
 
@@ -81,6 +82,10 @@ class PqtFunctionRule extends PqtLimitGateRule {
   /// closures nested inside named functions. Defaults to outermost only.
   bool get measuresEveryExpression => false;
 
+  /// Whether test files are left out (see [isTestFile]), for gates whose
+  /// reason does not hold there. Defaults to measuring them.
+  bool get skipsTests => false;
+
   @override
   void registerNodeProcessors(
     /// The analyzer visitor registry.
@@ -90,112 +95,100 @@ class PqtFunctionRule extends PqtLimitGateRule {
     RuleContext context,
   ) {
     final limit = openGateLimit(context);
-    if (limit == null) return;
+    if (limit == null || skipsTests && isTestFile(context)) return;
     final state = (rule: this, limit: limit, context: context);
-    final visitor = PqtFunctionVisitor(state, measuresEveryExpression);
-    registry.addFunctionDeclaration(this, visitor);
-    registry.addMethodDeclaration(this, visitor);
-    registry.addConstructorDeclaration(this, visitor);
-    registry.addPrimaryConstructorDeclaration(this, visitor);
-    registry.addFunctionExpression(this, visitor);
+    final everyExpression = measuresEveryExpression;
+    registry.addCompilationUnit(
+      this,
+      PqtUnitCallbackVisitor(
+        (
+          /// The visited compilation unit.
+          CompilationUnit unit,
+        ) => walkAstNodes(
+          unit,
+          (
+            /// Current AST node being dispatched.
+            AstNode node,
+          ) => _visitFunctionNode(node, state, everyExpression),
+        ),
+      ),
+    );
   }
 }
 
-/// Visits the four function-like node kinds and hands each to its gate.
-class PqtFunctionVisitor extends SimpleAstVisitor<void> {
-  /// The shared run state and measurement callback.
-  final FunctionGate _gate;
+/// Dispatches function-like AST nodes to [gate]'s measurement callback.
+void _visitFunctionNode(
+  /// Candidate AST node.
+  AstNode node,
+
+  /// Active gate state.
+  FunctionGate gate,
 
   /// Whether nested function expressions are measured individually.
-  final bool _everyExpression;
-
-  /// Creates the visitor for one analysis run.
-  PqtFunctionVisitor(
-    /// The shared run state and measurement callback.
-    this._gate,
-
-    /// Whether nested function expressions are measured individually.
-    this._everyExpression,
-  );
-
-  @override
-  void visitFunctionDeclaration(
-    /// The visited declaration.
-    FunctionDeclaration node,
-  ) {
-    _gate.rule.check(
-      _gate,
-      FunctionShape(
-        node,
-        body: node.functionExpression.body,
-        parameters: node.functionExpression.parameters,
-        nameToken: node.name,
-      ),
-    );
-  }
-
-  @override
-  void visitMethodDeclaration(
-    /// The visited method.
-    MethodDeclaration node,
-  ) {
-    final body = node.body;
-    _gate.rule.check(
-      _gate,
-      FunctionShape(
-        node,
-        body: body,
-        parameters: node.parameters,
-        nameToken: node.name,
-      ),
-    );
-  }
-
-  @override
-  void visitConstructorDeclaration(
-    /// The visited constructor.
-    ConstructorDeclaration node,
-  ) {
-    _gate.rule.check(
-      _gate,
-      FunctionShape(
-        node,
-        body: node.body,
-        parameters: node.parameters,
-        sourceRange: node.errorRange,
-      ),
-    );
-  }
-
-  @override
-  void visitPrimaryConstructorDeclaration(
-    /// The visited primary constructor.
-    PrimaryConstructorDeclaration node,
-  ) {
-    _gate.rule.check(
-      _gate,
-      FunctionShape(
-        node,
-        body: node.body,
-        parameters: node.formalParameters,
-        sourceRange: node.errorRange,
-      ),
-    );
-  }
-
-  @override
-  void visitFunctionExpression(
-    /// The visited function expression.
-    FunctionExpression node,
-  ) {
-    if (node.parent is FunctionDeclaration) return;
-    if (!_everyExpression && !isStandaloneFunctionExpression(node)) return;
-    _gate.rule.check(
-      _gate,
-      FunctionShape(node, body: node.body, parameters: node.parameters),
-    );
-  }
+  bool everyExpression,
+) {
+  final shape = _shapeForNode(node, everyExpression);
+  if (shape != null) gate.rule.check(gate, shape);
 }
+
+/// Extracts a [FunctionShape] for function-like [node], or `null` otherwise.
+FunctionShape? _shapeForNode(
+  /// Candidate AST node.
+  AstNode node,
+
+  /// Whether nested function expressions are measured individually.
+  bool everyExpression,
+) {
+  if (node is FunctionDeclaration) {
+    final fn = node.functionExpression;
+    return FunctionShape(
+      node,
+      body: fn.body,
+      parameters: fn.parameters,
+      nameToken: node.name,
+    );
+  }
+  if (node is MethodDeclaration) {
+    return FunctionShape(
+      node,
+      body: node.body,
+      parameters: node.parameters,
+      nameToken: node.name,
+    );
+  }
+  if (node is ConstructorDeclaration) {
+    return _rangeShape(node, node.body, node.parameters, node.errorRange);
+  }
+  if (node is PrimaryConstructorDeclaration) {
+    return _rangeShape(node, node.body, node.formalParameters, node.errorRange);
+  }
+  if (node is FunctionExpression &&
+      node.parent is! FunctionDeclaration &&
+      (everyExpression || isStandaloneFunctionExpression(node))) {
+    return FunctionShape(node, body: node.body, parameters: node.parameters);
+  }
+  return null;
+}
+
+/// Builds a [FunctionShape] anchored at an explicit [sourceRange].
+FunctionShape _rangeShape(
+  /// Owning constructor node.
+  AstNode owner,
+
+  /// Constructor body when present.
+  AstNode? body,
+
+  /// Constructor formal parameter list.
+  FormalParameterList parameters,
+
+  /// Explicit reporting range for the constructor.
+  SourceRange sourceRange,
+) => FunctionShape(
+  owner,
+  body: body,
+  parameters: parameters,
+  sourceRange: sourceRange,
+);
 
 /// Resolves the line map of the unit currently being analyzed.
 LineInfo _lineInfoFor(
@@ -203,6 +196,101 @@ LineInfo _lineInfoFor(
   FunctionGate gate,
 ) =>
     (gate.context.currentUnit?.unit ?? gate.context.definingUnit.unit).lineInfo;
+
+/// Shared base for parameter-counting gates supporting optional
+/// `positional_limit` and `named_limit` overrides.
+class PqtParameterGateRule extends PqtFunctionRule {
+  /// Optional positional-parameter limit for the active analysis run.
+  int? _positionalLimit;
+
+  /// Optional named-parameter limit for the active analysis run.
+  int? _namedLimit;
+
+  /// Binds this rule to its gate key, code, description, and check callback.
+  PqtParameterGateRule(
+    /// The config gate key.
+    super.gate,
+
+    /// The diagnostic code reported by this rule.
+    super.code, {
+
+    /// The diagnostic description.
+    required super.description,
+
+    /// Optional injected test config.
+    super.config,
+
+    /// The concrete measurement callback.
+    required super.check,
+  });
+
+  @override
+  void registerNodeProcessors(
+    RuleVisitorRegistry registry,
+    RuleContext context,
+  ) {
+    final config = openGateConfig(context, gate);
+    _positionalLimit = config?.positionalLimit(gate);
+    _namedLimit = config?.namedLimit(gate);
+    super.registerNodeProcessors(registry, context);
+  }
+
+  /// Evaluates `(positional, named)` counts against split overrides when set,
+  /// or their sum against `gate.limit` otherwise.
+  void reportParameterCounts(
+    /// The active gate state.
+    FunctionGate gate,
+
+    /// The measured function shape.
+    FunctionShape shape,
+
+    /// Positional parameter count.
+    int positional,
+
+    /// Named parameter count.
+    int named,
+  ) {
+    final posLimit = _positionalLimit;
+    final namedLimit = _namedLimit;
+    if (posLimit == null && namedLimit == null) {
+      final total = positional + named;
+      if (total > gate.limit) reportFunctionMetric(gate, shape, total);
+      return;
+    }
+    if (posLimit != null && positional > posLimit) {
+      _reportWithLimit(gate, shape, '$positional positional', posLimit);
+    } else if (namedLimit != null && named > namedLimit) {
+      _reportWithLimit(gate, shape, '$named named', namedLimit);
+    }
+  }
+}
+
+/// Reports [value] against an explicit [limit] using standard anchor rules.
+void _reportWithLimit(
+  /// The active gate state.
+  FunctionGate gate,
+
+  /// The measured function shape.
+  FunctionShape shape,
+
+  /// Formatted measured value.
+  Object value,
+
+  /// Explicit limit reported in the diagnostic message.
+  int limit,
+) {
+  final name = functionEntityName(shape.owner, _lineInfoFor(gate));
+  final arguments = <Object>[name, value, limit];
+  final sourceRange = shape.sourceRange;
+  final nameToken = shape.nameToken;
+  if (sourceRange != null) {
+    gate.rule.reportAtSourceRange(sourceRange, arguments: arguments);
+  } else if (nameToken != null && !nameToken.isSynthetic) {
+    gate.rule.reportAtToken(nameToken, arguments: arguments);
+  } else {
+    gate.rule.reportAtNode(shape.owner, arguments: arguments);
+  }
+}
 
 /// Reports [value] against the gate limit using the standard entity name
 /// and anchor priority.
@@ -215,19 +303,7 @@ void reportFunctionMetric(
 
   /// The measured value already formatted for the message.
   Object value,
-) {
-  final name = functionEntityName(shape.owner, _lineInfoFor(gate));
-  final arguments = <Object>[name, value, gate.limit];
-  final sourceRange = shape.sourceRange;
-  final nameToken = shape.nameToken;
-  if (sourceRange != null) {
-    gate.rule.reportAtSourceRange(sourceRange, arguments: arguments);
-  } else if (nameToken != null && !nameToken.isSynthetic) {
-    gate.rule.reportAtToken(nameToken, arguments: arguments);
-  } else {
-    gate.rule.reportAtNode(shape.owner, arguments: arguments);
-  }
-}
+) => _reportWithLimit(gate, shape, value, gate.limit);
 
 /// Reports [value] when it exceeds the gate limit.
 void reportFunctionWhenOver(
@@ -279,6 +355,31 @@ void reportFunctionOccurrences(
     gate.rule.reportAtNode(node, arguments: [name, count, gate.limit]);
   }
 }
+
+/// Whether [parameter] is a named parameter that only fills a field
+/// (`this.x`, `super.x`, or a declaring parameter of a primary constructor).
+///
+/// A data type or a widget has as many of them as it has fields, and each is
+/// named where it is given, so neither their number nor a `bool` among them
+/// makes the call hard to read.
+bool isNamedField(
+  /// The formal parameter to classify.
+  FormalParameter parameter,
+) {
+  if (!parameter.isNamed) return false;
+  final element = parameter.declaredFragment?.element;
+  return element is FieldFormalParameterElement ||
+      element is SuperFormalParameterElement;
+}
+
+/// Whether the parameters of [owner] are dictated from elsewhere: by the
+/// supertype of an `@override`, or by the fields that `copyWith` copies.
+bool hasImposedParameters(
+  /// The declaration to test.
+  AstNode owner,
+) =>
+    hasOverrideAnnotation(owner) ||
+    owner is MethodDeclaration && owner.name.lexeme == 'copyWith';
 
 /// Whether [node] carries an `@override` annotation.
 bool hasOverrideAnnotation(

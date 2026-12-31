@@ -37,7 +37,7 @@ PqtConfig pqtConfigFor(RuleContext context, {ConfigStore? store}) =>
     pqtConfigResultFor(context, store: store).config;
 
 /// Whether the library behind [context] is in the scope selected by the
-/// config's `paths`/`exclude` patterns (DECISION 2026-12-15, NOTES.md).
+/// config's `paths`/`exclude` patterns.
 ///
 /// Scope is decided by the library's DEFINING file ([RuleContext.
 /// definingUnit] — non-null while node processors are being registered):
@@ -87,4 +87,20 @@ bool isFileInScopePaths(String filePath, String? rootPath, PqtConfig config) {
     return false;
   }
   return !exclude.any((pattern) => scopeMatches(pattern, slashPath));
+}
+
+/// Top-level folders of a package that hold its tests.
+const List<String> _testFolders = <String>[
+  'test',
+  'integration_test',
+  'test_driver',
+];
+
+/// Whether the library behind [context] is a test or a helper of tests: it is
+/// in one of the package's test folders.
+bool isTestFile(RuleContext context) {
+  final rootPath = context.package?.root.path;
+  if (rootPath == null) return false;
+  final path = p.relative(context.definingUnit.file.path, from: rootPath);
+  return _testFolders.contains(p.split(path).first);
 }

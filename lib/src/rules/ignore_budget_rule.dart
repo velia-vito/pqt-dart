@@ -1,7 +1,6 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
@@ -61,37 +60,32 @@ class _Visitor extends PqtUnitVisitor {
   final bool _pqtOnly;
 
   /// Binds rule, limit, context, and [_pqtOnly].
-  _Visitor(super.rule, super.limit, super.context, this._pqtOnly);
+  _Visitor(
+    /// The reporting rule.
+    super.rule,
 
+    /// Maximum allowed ignore directives per file.
+    super.limit,
+
+    /// Analysis context locating the analyzed file.
+    super.context,
+
+    /// Whether to count only suppressions targeting `pqt_dart` codes.
+    this._pqtOnly,
+  );
+
+  /// Scans [node] and reports when counted ignore directives exceed [limit].
   @override
-  void visitCompilationUnit(CompilationUnit node) {
-    var count = 0;
-    Token? anchor;
-    Token? firstMatch;
-    for (Token? token = node.beginToken; token != null; token = token.next) {
-      Token? comment = token.precedingComments;
-      while (comment is CommentToken) {
-        if (_countsAsIgnore(comment.lexeme)) {
-          firstMatch ??= comment;
-          count++;
-        }
-        comment = comment.next;
-      }
-      if (token.type == TokenType.EOF) break;
-      if (token is CommentToken || token.offset < 0) continue;
-      anchor ??= token;
-    }
-    final reportAt = anchor ?? firstMatch;
-    if (count > limit && reportAt != null) {
-      rule.reportAtToken(
-        reportAt,
-        arguments: [fileNameFor(context), count, limit],
-      );
-    }
-  }
+  void visitCompilationUnit(
+    /// The visited compilation unit whose comments are scanned.
+    CompilationUnit node,
+  ) => scanUnitComments(this, node, _countsAsIgnore);
 
   /// Whether [lexeme] is a counted ignore directive comment.
-  bool _countsAsIgnore(String lexeme) {
+  bool _countsAsIgnore(
+    /// Raw lexeme of the comment token.
+    String lexeme,
+  ) {
     if (lexeme.startsWith('///')) return false;
     final match = IgnoreBudgetRule._ignoreDirective.firstMatch(lexeme.trim());
     if (match == null) return false;

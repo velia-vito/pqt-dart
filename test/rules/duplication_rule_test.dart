@@ -395,6 +395,155 @@ void f() {
 ''');
   }
 
+  // Only duplication that can be removed counts: copied control flow and
+  // renamed copies fire, code that Dart or a supertype dictates does not.
+
+  void test_renamed_straight_line_copy_fires() async {
+    _useRule(DuplicationRule(dupConfig(minTokens: 25), store));
+    final source = '''
+int g(int a) => a;
+
+int f(int a, int b) {
+  final c = g(a);
+  final d = g(b);
+  return c + d;
+}
+
+int h(int x, int y) {
+  final p = g(x);
+  final q = g(y);
+  return p + q;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('int f'),
+        'int'.length,
+        messageContainsAll: ['f (lines 3-7), h (lines 9-13)'],
+      ),
+    ]);
+  }
+
+  void test_same_shape_with_other_wiring_is_clean() async {
+    // As above, but `h` passes its values on differently.
+    _useRule(DuplicationRule(dupConfig(minTokens: 25), store));
+    await assertNoDiagnostics('''
+int g(int a) => a;
+
+int f(int a, int b) {
+  final c = g(a);
+  final d = g(b);
+  return c + d;
+}
+
+int h(int x, int y) {
+  final p = g(x);
+  final q = g(p);
+  return y + p;
+}
+''');
+  }
+
+  void test_same_control_flow_with_other_wiring_fires() async {
+    _useRule(DuplicationRule(dupConfig(minTokens: 25), store));
+    final source = '''
+int f(int a, int b) {
+  if (a > b) return a - b;
+  return a;
+}
+
+int h(int x, int y) {
+  if (y > x) return x - y;
+  return y;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('int f'),
+        'int'.length,
+        messageContainsAll: ['f (lines 1-4), h (lines 6-9)'],
+      ),
+    ]);
+  }
+
+  void test_data_type_members_are_clean() async {
+    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    await assertNoDiagnostics('''
+class A {
+  const A({required this.x, this.y});
+  final int x;
+  final int? y;
+  Map<String, Object?> toJson() => {'x': x, if (y != null) 'y': y};
+  @override
+  bool operator ==(Object other) => other is A && other.x == x;
+  @override
+  int get hashCode => x.hashCode;
+}
+
+class B {
+  const B({required this.x, this.y});
+  final int x;
+  final int? y;
+  Map<String, Object?> toJson() => {'x': x, if (y != null) 'y': y};
+  @override
+  bool operator ==(Object other) => other is B && other.x == x;
+  @override
+  int get hashCode => x.hashCode;
+}
+''');
+  }
+
+  void test_override_signatures_are_clean() async {
+    _useRule(DuplicationRule(dupConfig(minTokens: 8), store));
+    await assertNoDiagnostics('''
+abstract class Base {
+  int run(int times, String name, {required bool isLast});
+}
+
+class A extends Base {
+  @override
+  int run(int times, String name, {required bool isLast}) => times;
+}
+
+class B extends Base {
+  @override
+  int run(int times, String name, {required bool isLast}) => name.length;
+}
+''');
+  }
+
+  void test_copied_override_body_fires() async {
+    _useRule(DuplicationRule(dupConfig(minTokens: 8), store));
+    final source = '''
+abstract class Base {
+  int run(int times);
+}
+
+class A extends Base {
+  @override
+  int run(int times) {
+    if (times > 9) return times - 9;
+    return times;
+  }
+}
+
+class B extends Base {
+  @override
+  int run(int count) {
+    if (count > 9) return count - 9;
+    return count;
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('{\n    if'),
+        1,
+        messageContainsAll: ['run (lines 7-10)', 'run (lines 15-18)'],
+      ),
+    ]);
+  }
+
   void test_disabled_gate_is_quiet() async {
     _useRule(DuplicationRule(dupConfig(enabled: false, minTokens: 6), store));
     await assertNoDiagnostics('''

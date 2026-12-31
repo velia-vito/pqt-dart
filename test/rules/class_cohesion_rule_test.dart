@@ -509,4 +509,237 @@ class Caller {
 }
 ''');
   }
+
+  // A setter call hides behind an assignment: the name on its left has no
+  // element of its own. Plain, compound and increment forms all connect.
+
+  void test_setter_call_edges_connect_components_lcom4() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Player {
+  int _volume = 0;
+
+  int get volume => _volume;
+
+  set volume(int value) {
+    _volume = value;
+  }
+
+  void mute() {
+    volume = 0;
+  }
+
+  void louder() {
+    this.volume += 1;
+  }
+
+  void quieter() {
+    volume--;
+  }
+}
+''');
+  }
+
+  void test_write_only_setter_connects_its_callers() async {
+    // `reset` touches no field; only the setter call joins it to the rest.
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Player {
+  int _volume = 0;
+
+  set volume(int value) {
+    _volume = value;
+  }
+
+  void reset() {
+    volume = 0;
+  }
+}
+''');
+  }
+
+  // Members without a body cannot touch a field: they are no components of
+  // their own, but still connect the methods that call them.
+
+  void test_external_members_are_not_components() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+extension type Store(Object _) {
+  external void open();
+
+  external void close();
+
+  external int get size;
+}
+''');
+  }
+
+  void test_abstract_members_are_not_components() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+abstract class Shape {
+  int x = 0;
+
+  void draw();
+
+  void erase();
+
+  void move() {
+    x++;
+  }
+}
+''');
+  }
+
+  void test_bodiless_member_connects_its_callers() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+abstract class Shape {
+  int x = 0;
+
+  void draw();
+
+  void move() {
+    x++;
+    draw();
+  }
+
+  void refresh() => draw();
+}
+''');
+  }
+
+  void test_methods_with_bodies_still_count_beside_external_ones() async {
+    _useLimit(1);
+    final source = '''
+extension type Store(int id) {
+  external void open();
+
+  int next() => id + 1;
+
+  int away() => 0;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Store'), 'Store'.length),
+    ]);
+  }
+
+  // An override that touches nothing of the declaration answers a question
+  // of the supertype; one with fields of its own still counts.
+
+  void test_overrides_that_only_answer_are_not_components() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+abstract class Fonts {
+  bool get isSupported;
+
+  bool get asksFirst;
+
+  List<String> families();
+}
+
+class ListedFonts implements Fonts {
+  final List<String> _known = [];
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  bool get asksFirst => false;
+
+  @override
+  List<String> families() => _known;
+}
+''');
+  }
+
+  void test_overrides_with_separate_fields_still_count() async {
+    _useLimit(1);
+    final source = '''
+abstract class Both {
+  int one();
+
+  int two();
+}
+
+class Mixed implements Both {
+  int a = 0;
+  int b = 0;
+
+  @override
+  int one() => a;
+
+  @override
+  int two() => b;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Mixed'), 'Mixed'.length),
+    ]);
+  }
+
+  // Extensions of the library work on the same private fields.
+
+  void test_extension_in_the_library_connects_members() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Service {
+  int _open = 0;
+  int _saved = 0;
+
+  void openOne() {
+    _open++;
+  }
+
+  void saveOne() {
+    _saved++;
+  }
+}
+
+extension ServiceState on Service {
+  int get waiting => _open - _saved;
+}
+''');
+  }
+
+  void test_extension_on_another_type_connects_nothing() async {
+    _useLimit(1);
+    final source = '''
+class Service {
+  int open = 0;
+  int saved = 0;
+
+  void openOne() {
+    open++;
+  }
+
+  void saveOne() {
+    saved++;
+  }
+}
+
+class Other {}
+
+extension OtherState on Other {
+  int waiting(Service s) => s.open - s.saved;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Service'), 'Service'.length),
+    ]);
+  }
+
+  void test_getter_call_edge_connects_components_lcom4() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Box {
+  int _x = 0;
+
+  bool get isZero => _x == 0;
+
+  int value() => isZero ? 0 : 1;
+}
+''');
+  }
 }

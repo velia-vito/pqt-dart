@@ -18,7 +18,7 @@ import '../support/fingerprint.dart';
 /// limit (`duplication.limit_percent`, default 5.0 — the gate fires when
 /// the share EXCEEDS the limit).
 ///
-/// Measurement (PLAN section 2; probe-verified, NOTES.md):
+/// Measurement:
 ///
 /// * The file is tokenized into the analyzer's non-comment, non-EOF token
 ///   chain (comments hang off `precedingComments` and never enter the
@@ -33,6 +33,10 @@ import '../support/fingerprint.dart';
 ///   root — only changed files are re-tokenized, parse-only) or the file
 ///   repeats the gram itself (in-file copy-paste). A token is duplicated
 ///   when any window covering it is a clone.
+/// * What matches is the same control flow, or the same straight-line code
+///   with consistently renamed identifiers (see [computeGrams]). Code that
+///   Dart, a supertype or a framework dictates is never compared (see
+///   [isIgnoredWindow]): only duplication that can be removed counts.
 /// * The share = duplicated tokens / total tokens * 100; reported once
 ///   per file at the first duplicated token.
 /// * The report names the analyzed file and groups the duplicated
@@ -283,7 +287,7 @@ void _recordUnit(
 }
 
 /// Classifies each k-gram window as duplicated and/or cross-file,
-/// ignoring uniform repetitive boilerplate windows ([isRepetitiveWindow]).
+/// skipping imposed and uniform ones ([isIgnoredWindow]).
 (List<bool>, List<bool>) _classifyWindows(
   /// Extracted tokens of the unit.
   List<SourceToken> tokens,
@@ -298,19 +302,19 @@ void _recordUnit(
   DuplicateStore? store,
 ) {
   final ownCounts = <int, int>{};
-  final repetitive = List<bool>.generate(
+  final ignored = List<bool>.generate(
     grams.length,
-    (i) => isRepetitiveWindow(tokens, i, minTokens),
+    (i) => isIgnoredWindow(tokens, i, minTokens),
   );
   for (var i = 0; i < grams.length; i++) {
-    if (repetitive[i]) continue;
+    if (ignored[i]) continue;
     final g = grams[i];
     ownCounts[g] = (ownCounts[g] ?? 0) + 1;
   }
   final duplicated = List<bool>.filled(grams.length, false);
   final crossFile = List<bool>.filled(grams.length, false);
   for (var i = 0; i < grams.length; i++) {
-    if (repetitive[i]) continue;
+    if (ignored[i]) continue;
     final isCross = (store?.fileCountFor(grams[i]) ?? 0) >= 2;
     crossFile[i] = isCross;
     duplicated[i] = isCross || (ownCounts[grams[i]] ?? 0) >= 2;
@@ -363,6 +367,9 @@ List<int> _buildCoverage(
   return (duplicated, firstOffset, firstLength);
 }
 
+/// Multiplier converting a ratio in `[0, 1]` to a percentage.
+const int _percentMultiplier = 100;
+
 /// Reports the unit when its duplicated-token share exceeds the limit.
 void _reportIfOver(
   /// Active scan configuration.
@@ -378,7 +385,7 @@ void _reportIfOver(
     data.tokens,
     data.cover,
   );
-  final percent = duplicated / data.tokens.length * 100;
+  final percent = duplicated / data.tokens.length * _percentMultiplier;
   if (percent <= scan.limitPercent) return;
   scan.rule.reportAtSourceRange(
     SourceRange(firstOffset, firstLength),
