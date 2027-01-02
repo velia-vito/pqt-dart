@@ -782,4 +782,56 @@ Future<void> f() async {
 }
 ''');
   }
+
+  void test_last_answer_wins_is_clean() async {
+    // Started together, whoever answers last would win.
+    _useLimit(0);
+    await assertNoDiagnostics('''
+Future<int> send(int part) async => part;
+
+Future<int?> f(List<int> parts) async {
+  int? answer;
+  for (final part in parts) {
+    answer = await send(part);
+  }
+  return answer;
+}
+''');
+  }
+
+  void test_sum_of_answers_fires() async {
+    _useLimit(0);
+    final source = '''
+Future<int> send(int part) async => part;
+
+Future<int> f(List<int> parts) async {
+  var sum = 0;
+  for (final part in parts) {
+    sum += await send(part);
+  }
+  return sum;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('await send(part)'), 'await send(part)'.length),
+    ]);
+  }
+
+  void test_answers_by_key_fire() async {
+    _useLimit(0);
+    final source = '''
+Future<int> send(int part) async => part;
+
+Future<Map<int, int>> f(List<int> parts) async {
+  final answers = <int, int>{};
+  for (final part in parts) {
+    answers[part] = await send(part);
+  }
+  return answers;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('await send(part)'), 'await send(part)'.length),
+    ]);
+  }
 }

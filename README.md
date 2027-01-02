@@ -561,10 +561,12 @@ loop around the `await`. `Future.wait` could not replace a loop when
 * a step can end the loop (`break`, `return`) or yields a value;
 * a step uses what an earlier one changed: a variable or field from outside
   the loop that an awaited call or a condition reads;
+* every step puts its own value into the same variable, so that the last one wins
+  (`answer = await send(part)`);
 * a step awaits a call only for its effect on an object that all steps share
   (`await session.insert(line)`), or awaits `Future.delayed`.
 
-The fourth point also lets independent writes to one object pass; the gate
+The last point also lets independent writes to one object pass; the gate
 prefers missing those to advising a reordering that breaks something.
 
 Options: `enabled`, `limit`.
