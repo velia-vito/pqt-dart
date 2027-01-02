@@ -564,7 +564,8 @@ loop around the `await`. `Future.wait` could not replace a loop when
 * every step puts its own value into the same variable, so that the last one wins
   (`answer = await send(part)`);
 * a step awaits a call only for its effect on an object that all steps share
-  (`await session.insert(line)`), or awaits `Future.delayed`.
+  (`await session.insert(line)`, also with `.timeout(limit)` or `.toDart` behind
+  it), or awaits `Future.delayed`.
 
 The last point also lets independent writes to one object pass; the gate
 prefers missing those to advising a reordering that breaks something.

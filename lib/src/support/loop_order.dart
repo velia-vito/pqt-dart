@@ -15,7 +15,8 @@ import 'async_analysis.dart';
 /// * every step puts its own value into the same variable, so that the last
 ///   one wins (`result = await send(part)`);
 /// * a step awaits a call only for its effect, on an object that all steps
-///   share (`await session.insert(line)`), or awaits `Future.delayed`.
+///   share (`await session.insert(line)`, also with `.timeout(limit)` or
+///   `.toDart` behind it), or awaits `Future.delayed`.
 ///
 /// Everything else might be independent. Effects hidden inside of a called
 /// function are not seen.
@@ -199,9 +200,12 @@ bool _isSharedEffect(
   _Steps steps,
 ) {
   if (call is InstanceCreationExpression) return _isDelay(call);
+  // A promise of a browser, turned into a future.
+  if (call is PropertyAccess) return _isSharedEffect(call.realTarget, steps);
   if (call is! MethodInvocation) return false;
   final target = call.realTarget;
   if (target == null) return _isOwnFunction(call.methodName.element);
+  if (isFutureTypedExpression(target)) return _isSharedEffect(target, steps);
   if (target is ThisExpression) return true;
   final variables = _variablesIn(target);
   return variables.isNotEmpty && variables.every(steps.isShared);

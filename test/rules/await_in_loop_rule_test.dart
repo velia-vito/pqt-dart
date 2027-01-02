@@ -834,4 +834,59 @@ Future<Map<int, int>> f(List<int> parts) async {
       lint(source.indexOf('await send(part)'), 'await send(part)'.length),
     ]);
   }
+
+  void test_shared_effect_with_a_continuation_is_clean() async {
+    _useLimit(0);
+    await assertNoDiagnostics('''
+class Session {
+  Future<void> insert(int line) async {}
+}
+
+Future<void> f(Session session, List<int> lines) async {
+  for (final line in lines) {
+    await session.insert(line).then((_) {});
+  }
+}
+''');
+  }
+
+  void test_shared_effect_turned_into_a_future_is_clean() async {
+    _useLimit(0);
+    await assertNoDiagnostics('''
+class Promise {
+  Future<void> get toDart async {}
+}
+
+class Browser {
+  Promise say(String text) => Promise();
+}
+
+Future<void> f(Browser browser, List<String> texts) async {
+  for (final text in texts) {
+    await browser.say(text).toDart;
+  }
+}
+''');
+  }
+
+  void test_effect_on_what_each_step_has_fires_with_a_continuation() async {
+    _useLimit(0);
+    final source = '''
+class Session {
+  Future<void> close() async {}
+}
+
+Future<void> f(List<Session> sessions) async {
+  for (final session in sessions) {
+    await session.close().then((_) {});
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('await session.close().then((_) {})'),
+        'await session.close().then((_) {})'.length,
+      ),
+    ]);
+  }
 }

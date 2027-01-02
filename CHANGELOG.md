@@ -74,6 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pqt_argument_count` and `pqt_flag_arguments`: a named parameter that an
   initializer stores in a private field (`: _x = x`) only fills a field too.
 - `pqt_await_in_loop`: loops in which the last answer wins have to run in order.
+- `pqt_await_in_loop`: a call for its effect is still one with `.timeout(limit)`
+  or `.toDart` behind it.
 
 ## [1.0.0-rc] - 2026-12-29
 
