@@ -2,6 +2,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/element/element.dart';
 
+import 'ast_tree.dart';
 import 'async_analysis.dart';
 
 /// Whether the steps of [loop] have to run one after another, so that
@@ -36,14 +37,11 @@ bool isOrderBoundLoop(AstNode loop) {
   final steps = _Steps(loop);
   if (parts is ForParts) steps.readBy(parts.condition);
   // Closures are left out: they run when they are called.
-  walkSameFunctionScope(body, null, (
-    /// A node of the loop's body.
-    AstNode node,
-  ) {
+  body.walk((node) {
     _noteLeaving(node, steps);
     _noteReading(node, steps);
     _noteChanging(node, steps);
-  });
+  }, isEdge: isFunction);
   return steps.isOrderBound;
 }
 
@@ -205,7 +203,7 @@ bool _isSharedEffect(
   if (call is! MethodInvocation) return false;
   final target = call.realTarget;
   if (target == null) return _isOwnFunction(call.methodName.element);
-  if (isFutureTypedExpression(target)) return _isSharedEffect(target, steps);
+  if (isFutureTyped(target)) return _isSharedEffect(target, steps);
   if (target is ThisExpression) return true;
   final variables = _variablesIn(target);
   return variables.isNotEmpty && variables.every(steps.isShared);
@@ -239,25 +237,14 @@ Set<Element> _variablesIn(
   Expression root,
 ) {
   final found = <Element>{};
-
-  /// Adds the variables below [node].
-  void walk(
-    /// The current node.
-    AstNode node,
-  ) {
-    if (node is SimpleIdentifier) {
-      final element = node.element ?? _writtenBy(node);
-      final variable = element is PropertyAccessorElement
-          ? element.variable
-          : element;
-      if (variable is VariableElement) found.add(variable);
-    }
-    for (final child in node.childEntities.whereType<AstNode>()) {
-      walk(child);
-    }
-  }
-
-  walk(root);
+  root.walk((node) {
+    if (node is! SimpleIdentifier) return;
+    final element = node.element ?? _writtenBy(node);
+    final variable = element is PropertyAccessorElement
+        ? element.variable
+        : element;
+    if (variable is VariableElement) found.add(variable);
+  });
   return found;
 }
 

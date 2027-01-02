@@ -4,11 +4,11 @@ import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
 import '../support/platform_types.dart';
+import '../support/rule_scaffold.dart';
 import 'class_gate.dart';
 
-/// Reports class-like declarations coupled to more distinct other
-/// class-like elements than the configured limit (`coupling.limit`,
-/// default 10).
+/// Reports class-like declarations that depend on more others than the limit
+/// (`coupling`, default 10).
 ///
 /// What the Dart SDK or Flutter provides does not count: it is there for every
 /// class, and says how much is on the screen or which platform is behind it,
@@ -26,93 +26,49 @@ class CouplingRule extends PqtClassRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
-  /// Creates the rule.
-  CouplingRule([
-    /// Optional project config override; `null` reads `pqt_dart.yaml`.
-    PqtConfig? config,
-  ]) : super(
-         'coupling',
-         code,
-         description: 'Distinct coupled class-like elements per declaration.',
-         config: config,
-         check: _checkCoupling,
-       );
+  /// Creates the rule. Without [config], the settings of the package apply.
+  CouplingRule([PqtConfig? config])
+    : super(
+        'coupling',
+        code,
+        description: 'Distinct coupled class-like elements per declaration.',
+        config: config,
+        check: _checkCoupling,
+      );
 }
 
-/// Counts distinct coupled class-like elements in [node] and reports when over.
+/// Reports [node] when it depends on too many others.
 void _checkCoupling(
-  /// Active gate state.
-  ClassGate gate,
+  /// The open gate.
+  Gate gate,
 
-  /// Class-like declaration being measured.
+  /// The declaration to measure.
   AnnotatedNode node,
 ) {
-  final ownElement = classLikeElement(node);
-  final references = <Element>{};
-  _collectCoupled(node, node, ownElement, references);
-  reportClassWhenOver(gate, node, ownElement, references.length);
-}
-
-/// Walks [node]'s subtree adding distinct coupled class-like elements.
-void _collectCoupled(
-  /// Current AST node.
-  AstNode node,
-
-  /// Root declaration node.
-  AstNode start,
-
-  /// The declaration's own element, excluded from the count.
-  Element? ownElement,
-
-  /// Accumulator of distinct coupled elements.
-  Set<Element> references,
-) {
-  if (node is NamedType) {
-    _addCoupled(node.element, ownElement, references);
-  } else if (node is InstanceCreationExpression) {
-    _addCoupled(node.staticType?.element, ownElement, references);
-  } else if (node is DotShorthandInvocation) {
-    _addCoupled(
-      node.memberName.element?.enclosingElement,
-      ownElement,
-      references,
-    );
-  } else if (node is DotShorthandConstructorInvocation) {
-    _addCoupled(
-      node.constructorName.element?.enclosingElement,
-      ownElement,
-      references,
-    );
-  }
-  if (node != start && isClassLikeDeclaration(node)) return;
-  for (final child in node.childEntities.whereType<AstNode>()) {
-    _collectCoupled(child, start, ownElement, references);
-  }
-}
-
-/// Adds [element] to [refs] when it is class-like, not [ownElement] and not
-/// part of the Dart SDK or Flutter.
-void _addCoupled(
-  /// Candidate element.
-  Element? element,
-
-  /// Own declaration element.
-  Element? ownElement,
-
-  /// Accumulator set.
-  Set<Element> refs,
-) {
-  if (element == null || !_isClassLikeElement(element)) return;
-  if (isPlatformElement(element)) return;
-  final counted = _sealedRootOf(element);
-  if (element != ownElement && counted != ownElement) refs.add(counted);
+  final own = classLikeElement(node);
+  final others = <Element>{};
+  walkClass(node, (inner) {
+    final used = switch (inner) {
+      NamedType(:final element) => element,
+      InstanceCreationExpression(:final staticType) => staticType?.element,
+      DotShorthandInvocation(:final memberName) =>
+        memberName.element?.enclosingElement,
+      DotShorthandConstructorInvocation(:final constructorName) =>
+        constructorName.element?.enclosingElement,
+      _ => null,
+    };
+    if (used is! InstanceElement || isPlatformElement(used)) return;
+    final counted = _sealedRootOf(used);
+    if (used != own && counted != own) others.add(counted);
+  });
+  reportClassWhenOver(gate, node, others.length);
 }
 
 /// The topmost sealed supertype of [element], or [element] itself when it is
 /// no case of a sealed type.
-Element _sealedRootOf(
-  /// Candidate element.
-  Element element,
+InstanceElement _sealedRootOf(
+  /// A class-like element.
+  InstanceElement element,
 ) {
   if (element is! InterfaceElement) return element;
   for (final type in element.allSupertypes) {
@@ -121,14 +77,3 @@ Element _sealedRootOf(
   }
   return element;
 }
-
-/// Whether [element] is a class, enum, mixin, extension, or extension type.
-bool _isClassLikeElement(
-  /// Candidate element.
-  Element element,
-) =>
-    element is ClassElement ||
-    element is EnumElement ||
-    element is MixinElement ||
-    element is ExtensionElement ||
-    element is ExtensionTypeElement;

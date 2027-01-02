@@ -3,16 +3,10 @@ import 'package:analyzer/error/error.dart';
 import '../config.dart';
 import 'function_gate.dart';
 
-/// Reports functions whose formal-parameter count exceeds the configured
-/// limits (`argument_count.limit`, default 5; optional `positional_limit`
-/// and `named_limit` split checks by parameter kind).
-///
-/// Getters and setters never report. `@override` members and `copyWith` are
-/// exempt, and named parameters that only fill a field do not count (see
-/// [isNamedField]).
-/// Primary constructors (Dart 3.13+) and every function expression are
-/// measured on their own parameters.
-class ArgumentCountRule extends PqtParameterGateRule {
+/// Reports functions with more parameters than the limit (`argument_count`,
+/// default 5). Every closure is measured on its own; see [parameterCheck] for the
+/// parameters that do not count.
+class ArgumentCountRule extends PqtFunctionRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
     'pqt_argument_count',
@@ -23,48 +17,14 @@ class ArgumentCountRule extends PqtParameterGateRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
-  /// Creates the rule with an optional injected configuration.
-  ArgumentCountRule([
-    /// The configuration to use; when omitted, the project's `pqt_dart.yaml`
-    /// is consulted at analysis time.
-    PqtConfig? config,
-  ]) : super(
-         'argument_count',
-         code,
-         description: 'Positional and named parameters per function.',
-         config: config,
-         check: _checkArgumentCount,
-       );
-
-  @override
-  bool get measuresEveryExpression => true;
-}
-
-/// Counts positional and named parameters and reports when over limit.
-void _checkArgumentCount(
-  /// The active gate state.
-  FunctionGate gate,
-
-  /// The measured function shape.
-  FunctionShape shape,
-) {
-  if (hasImposedParameters(shape.owner)) return;
-  final parameters = shape.parameters;
-  if (parameters == null) return;
-  var positional = 0;
-  var named = 0;
-  for (final param in parameters.parameters) {
-    if (isNamedField(param)) continue;
-    if (param.isNamed) {
-      named++;
-    } else {
-      positional++;
-    }
-  }
-  (gate.rule as PqtParameterGateRule).reportParameterCounts(
-    gate,
-    shape,
-    positional,
-    named,
-  );
+  /// Creates the rule. Without [config], the settings of the package apply.
+  ArgumentCountRule([PqtConfig? config])
+    : super(
+        'argument_count',
+        code,
+        description: 'Positional and named parameters per function.',
+        config: config,
+        check: parameterCheck((_) => true),
+        measuresClosures: true,
+      );
 }

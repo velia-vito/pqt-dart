@@ -1,15 +1,12 @@
-import 'package:analyzer/analysis_rule/rule_context.dart';
-import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
 import '../support/rule_scaffold.dart';
 
-/// Reports files whose inline `// ignore:` / `// ignore_for_file:`
-/// directive count exceeds the configured limit (`ignore_budget.limit`,
-/// default 0; `pqt_only` defaults to `true`, counting only directives
-/// targeting `pqt_dart/` or `pqt_*` codes).
+/// Reports files with more `// ignore:` and `// ignore_for_file:` comments than the
+/// limit (`ignore_budget`, default 3). Unless `pqt_only` is off, only those for a
+/// rule of this package count.
 class IgnoreBudgetRule extends PqtGateRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -21,75 +18,32 @@ class IgnoreBudgetRule extends PqtGateRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
-  /// Regex matching an analyzer ignore directive line comment.
-  static final RegExp _ignoreDirective = RegExp(
-    r'^//\s*ignore(?:_for_file)?\s*:(.*)$',
-  );
-
-  /// Regex matching a pqt_dart diagnostic code inside an ignore list.
-  static final RegExp _pqtCode = RegExp(r'\bpqt_(?:dart/)?[a-z_]+\b');
-
-  /// Creates the rule with an optional injected configuration.
-  IgnoreBudgetRule([
-    /// Optional project config override; `null` reads `pqt_dart.yaml`.
-    PqtConfig? config,
-  ]) : super(code, 'Inline ignore directive budget per file.', config);
-
-  @override
-  void registerNodeProcessors(
-    RuleVisitorRegistry registry,
-    RuleContext context,
-  ) {
-    final config = openGateConfig(context, 'ignore_budget');
-    if (config == null) return;
-    registry.addCompilationUnit(
-      this,
-      _Visitor(
-        this,
-        config.limit('ignore_budget')!,
-        context,
-        config.ignoreBudgetPqtOnly,
-      ),
-    );
-  }
+  /// Creates the rule. Without [config], the settings of the package apply.
+  IgnoreBudgetRule([PqtConfig? config])
+    : super(
+        'ignore_budget',
+        code,
+        description: 'Inline ignore directive budget per file.',
+        config: config,
+        check: _checkDirectives,
+      );
 }
 
-/// Counts `// ignore:` and `// ignore_for_file:` comments per unit.
-class _Visitor extends PqtUnitVisitor {
-  /// Whether to count only suppressions targeting `pqt_dart` codes.
-  final bool _pqtOnly;
+/// Finds a directive in a comment, with the rules that it is for.
+final RegExp _directive = RegExp(r'^//\s*ignore(?:_for_file)?\s*:(.*)$');
 
-  /// Binds rule, limit, context, and [_pqtOnly].
-  _Visitor(
-    /// The reporting rule.
-    super.rule,
+/// Finds a rule of this package.
+final RegExp _pqtCode = RegExp(r'\bpqt_(?:dart/)?[a-z_]+\b');
 
-    /// Maximum allowed ignore directives per file.
-    super.limit,
+/// Reports [unit] when it has too many directives.
+void _checkDirectives(
+  /// The open gate.
+  Gate gate,
 
-    /// Analysis context locating the analyzed file.
-    super.context,
-
-    /// Whether to count only suppressions targeting `pqt_dart` codes.
-    this._pqtOnly,
-  );
-
-  /// Scans [node] and reports when counted ignore directives exceed [limit].
-  @override
-  void visitCompilationUnit(
-    /// The visited compilation unit whose comments are scanned.
-    CompilationUnit node,
-  ) => scanUnitComments(this, node, _countsAsIgnore);
-
-  /// Whether [lexeme] is a counted ignore directive comment.
-  bool _countsAsIgnore(
-    /// Raw lexeme of the comment token.
-    String lexeme,
-  ) {
-    if (lexeme.startsWith('///')) return false;
-    final match = IgnoreBudgetRule._ignoreDirective.firstMatch(lexeme.trim());
-    if (match == null) return false;
-    if (!_pqtOnly) return true;
-    return IgnoreBudgetRule._pqtCode.hasMatch(match.group(1) ?? '');
-  }
-}
+  /// The file to measure.
+  CompilationUnit unit,
+) => checkComments(gate, unit, (comment) {
+  final rules = _directive.firstMatch(comment.trim())?.group(1);
+  return rules != null &&
+      (!gate.config.ignoreBudgetPqtOnly || _pqtCode.hasMatch(rules));
+});
