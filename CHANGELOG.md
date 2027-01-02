@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pqt_coupling` no longer counts any type of the Dart SDK, as it already did
   for `dart:core` and Flutter.
 - `pqt_call_nesting` adds no level for the pieces of a widget tree.
+- `pqt_class_cohesion` leaves out properties: getters and setters that touch a
+  single field and nothing else.
 
 ### Fixed
 

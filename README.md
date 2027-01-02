@@ -413,6 +413,8 @@ number of connected components. Members without a body (`external`, abstract)
 cannot touch a field, so they connect their callers but are not components of
 their own. Neither is an `@override` that touches nothing of the declaration,
 such as `bool get isSupported => true`: it answers a question of the supertype.
+The getter and setter of a single field are left out as well: they are a
+property, which is data like a public field.
 Extensions in the same library work on the same private fields, so they connect
 members too. Synthetic fields created for explicit getters/setters are filtered
 out, so extensions and stateless classes carry no cohesion signal and are
