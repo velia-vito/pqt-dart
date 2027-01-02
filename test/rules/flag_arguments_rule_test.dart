@@ -351,4 +351,37 @@ class Flags(final bool a, final bool b);
       lint(source.indexOf('Flags'), 'Flags'.length),
     ]);
   }
+
+  void test_named_flags_stored_in_private_fields_do_not_count() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Panels {
+  Panels({bool isLeft = true, bool isRight = true})
+    : _isLeft = isLeft,
+      _isRight = isRight;
+
+  final bool _isLeft;
+  final bool _isRight;
+
+  bool get isOpen => _isLeft || _isRight;
+}
+''');
+  }
+
+  void test_positional_flags_stored_in_private_fields_still_count() async {
+    _useLimit(1);
+    final source = '''
+class Panels {
+  Panels(bool isLeft, bool isRight) : _isLeft = isLeft, _isRight = isRight;
+
+  final bool _isLeft;
+  final bool _isRight;
+
+  bool get isOpen => _isLeft || _isRight;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Panels('), 'Panels'.length),
+    ]);
+  }
 }

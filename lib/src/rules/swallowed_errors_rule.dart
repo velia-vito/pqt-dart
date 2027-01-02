@@ -3,6 +3,7 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
+import '../support/async_analysis.dart';
 import 'function_gate.dart';
 
 /// Reports functions with more exception-swallowing catch clauses than
@@ -20,6 +21,9 @@ import 'function_gate.dart';
 /// An empty body is accepted when the clause names the one exception it is
 /// for (`on NotFound`, not `on Exception` or `on Object`) and a comment in it
 /// says why nothing has to be done: that is a decision, not an oversight.
+/// With such a comment, a clause may also catch everything when the `try`
+/// awaits a browser's promise (`await promise.toDart`): a browser refuses with
+/// a JavaScript value, which has no Dart type to name.
 ///
 /// Usage is resolution-based (family convention): `Identifier.element`
 /// compared against `parameter.declaredFragment?.element` — element
@@ -147,18 +151,54 @@ bool _isSwallowed(
 /// Types that stand for any failure rather than a certain one.
 const Set<String> _anyFailure = <String>{'Object', 'Exception', 'Error'};
 
-/// Returns whether the empty [clause] is for one certain exception and has a
-/// comment.
+/// Returns whether the empty [clause] has a comment, and is for one certain
+/// exception or for what a browser refuses.
 bool _isExplained(
   /// The catch clause with an empty body.
   CatchClause clause,
 ) {
+  if (clause.body.rightBracket.precedingComments == null) return false;
+  return _namesCertainException(clause) || _awaitsPromise(clause.parent);
+}
+
+/// Returns whether [clause] is for one exception rather than for any failure.
+bool _namesCertainException(
+  /// The catch clause to inspect.
+  CatchClause clause,
+) {
   final element = clause.exceptionType?.type?.element;
   if (element is! InterfaceElement) return false;
-  if (element.library.isDartCore && _anyFailure.contains(element.name)) {
-    return false;
-  }
-  return clause.body.rightBracket.precedingComments != null;
+  return !element.library.isDartCore || !_anyFailure.contains(element.name);
+}
+
+/// Returns whether the body of [statement] awaits a promise of a browser.
+bool _awaitsPromise(
+  /// The `try` statement around a catch clause.
+  AstNode? statement,
+) {
+  if (statement is! TryStatement) return false;
+  var isFound = false;
+  walkSameFunctionScope(statement.body, null, (
+    /// A node of the body.
+    AstNode node,
+  ) {
+    if (node is AwaitExpression && _isPromise(node.expression)) isFound = true;
+  });
+  return isFound;
+}
+
+/// Returns whether [awaited] is `promise.toDart`, from `dart:js_interop`.
+bool _isPromise(
+  /// The awaited expression.
+  Expression awaited,
+) {
+  final name = switch (awaited) {
+    PropertyAccess(:final propertyName) => propertyName,
+    PrefixedIdentifier(:final identifier) => identifier,
+    _ => null,
+  };
+  return name?.name == 'toDart' &&
+      name?.element?.library?.uri.toString() == 'dart:js_interop';
 }
 
 /// Returns whether [node]'s subtree contains a throw or rethrow that

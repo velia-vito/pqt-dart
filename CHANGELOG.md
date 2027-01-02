@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pqt_sync_in_async` and `pqt_unawaited_dependency` async safety gates
   backed by `lib/src/support/async_analysis.dart` (default limit 0).
 - `pqt_magic_numbers` (default limit 0) and `pqt_ignore_budget` (default
-  limit 0, `pqt_only: true`).
+  limit 3, `pqt_only: true`).
 - Optional `positional_limit` and `named_limit` config overrides on
   `argument_count` and `flag_arguments`.
 - Dart 3.13 `PrimaryConstructorDeclaration` support in `function_gate` and
@@ -42,6 +42,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exception and explains itself in a comment.
 - `pqt_cyclomatic_complexity` (and with it `pqt_maintainability_index`) counts
   a switch over an enum or a sealed type as one decision, plus one per guard.
+- `pqt_coupling` no longer counts any type of the Dart SDK, as it already did
+  for `dart:core` and Flutter.
+- `pqt_call_nesting` adds no level for the pieces of a widget tree.
+- `pqt_class_cohesion` leaves out properties: getters and setters that touch a
+  single field and nothing else.
+- `pqt_swallowed_errors` accepts an explained catch of everything around a
+  browser's promise.
+- `pqt_await_in_loop` advises batches where a loop can have many steps.
 
 ### Fixed
 
@@ -64,6 +72,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `for` initializers.
 - Citations [3], [7], and [16] in `README.md` / `lib/src/config.dart`, plus
   misplaced `codeLineCount` doc comment in `function_metrics.dart`.
+- `pqt_argument_count` and `pqt_flag_arguments`: a named parameter that an
+  initializer stores in a private field (`: _x = x`) only fills a field too.
+- `pqt_await_in_loop`: loops in which the last answer wins have to run in order.
+- `pqt_await_in_loop`: a call for its effect is still one with `.timeout(limit)`
+  or `.toDart` behind it.
+- `pqt_unawaited_dependency`: `await future.timeout(limit)` awaits the future.
 
 ## [1.0.0-rc] - 2026-12-29
 
@@ -102,5 +116,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `example/dirty/lib/dirty.dart` so the integration fixture again verifies
   line-level suppression (10 expected warnings).
 
-[Unreleased]: https://github.com/velia-vito/pqt-dart/compare/v1.0-rc...HEAD
-[1.0.0-rc]: https://github.com/velia-vito/pqt-dart/releases/tag/v1.0-rc
+[Unreleased]: https://github.com/velia-vito/pqt-dart/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc]: https://github.com/velia-vito/pqt-dart/releases/tag/v1.0.0-rc.1

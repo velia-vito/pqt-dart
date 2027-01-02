@@ -782,4 +782,111 @@ Future<void> f() async {
 }
 ''');
   }
+
+  void test_last_answer_wins_is_clean() async {
+    // Started together, whoever answers last would win.
+    _useLimit(0);
+    await assertNoDiagnostics('''
+Future<int> send(int part) async => part;
+
+Future<int?> f(List<int> parts) async {
+  int? answer;
+  for (final part in parts) {
+    answer = await send(part);
+  }
+  return answer;
+}
+''');
+  }
+
+  void test_sum_of_answers_fires() async {
+    _useLimit(0);
+    final source = '''
+Future<int> send(int part) async => part;
+
+Future<int> f(List<int> parts) async {
+  var sum = 0;
+  for (final part in parts) {
+    sum += await send(part);
+  }
+  return sum;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('await send(part)'), 'await send(part)'.length),
+    ]);
+  }
+
+  void test_answers_by_key_fire() async {
+    _useLimit(0);
+    final source = '''
+Future<int> send(int part) async => part;
+
+Future<Map<int, int>> f(List<int> parts) async {
+  final answers = <int, int>{};
+  for (final part in parts) {
+    answers[part] = await send(part);
+  }
+  return answers;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('await send(part)'), 'await send(part)'.length),
+    ]);
+  }
+
+  void test_shared_effect_with_a_continuation_is_clean() async {
+    _useLimit(0);
+    await assertNoDiagnostics('''
+class Session {
+  Future<void> insert(int line) async {}
+}
+
+Future<void> f(Session session, List<int> lines) async {
+  for (final line in lines) {
+    await session.insert(line).then((_) {});
+  }
+}
+''');
+  }
+
+  void test_shared_effect_turned_into_a_future_is_clean() async {
+    _useLimit(0);
+    await assertNoDiagnostics('''
+class Promise {
+  Future<void> get toDart async {}
+}
+
+class Browser {
+  Promise say(String text) => Promise();
+}
+
+Future<void> f(Browser browser, List<String> texts) async {
+  for (final text in texts) {
+    await browser.say(text).toDart;
+  }
+}
+''');
+  }
+
+  void test_effect_on_what_each_step_has_fires_with_a_continuation() async {
+    _useLimit(0);
+    final source = '''
+class Session {
+  Future<void> close() async {}
+}
+
+Future<void> f(List<Session> sessions) async {
+  for (final session in sessions) {
+    await session.close().then((_) {});
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('await session.close().then((_) {})'),
+        'await session.close().then((_) {})'.length,
+      ),
+    ]);
+  }
 }

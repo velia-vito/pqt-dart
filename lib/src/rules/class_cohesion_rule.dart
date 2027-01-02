@@ -98,7 +98,9 @@ Set<String> _ownInstanceFields(
 /// component made only of them says nothing about cohesion and is not
 /// counted. They still connect the methods that call them, and so do
 /// [helpers]. An `@override` that touches nothing of the declaration is not
-/// counted either: it answers a question that the supertype asks.
+/// counted either: it answers a question that the supertype asks. The getter
+/// and setter of a single field are a property, which is data like a public
+/// field, and no responsibility of its own.
 int _countComponents(
   /// Instance methods of the declaration.
   List<MethodDeclaration> members,
@@ -122,24 +124,50 @@ int _countComponents(
   );
   final touching = _linkByFields(methods, own, ownFields, parent);
   _linkByCalls(methods, parent);
-  final sizes = <int, int>{};
+  final components = <int, List<int>>{};
   for (var i = 0; i < methods.length; i++) {
-    final root = _find(parent, i);
-    sizes[root] = (sizes[root] ?? 0) + 1;
+    components.putIfAbsent(_find(parent, i), () => []).add(i);
   }
-  return <int>{
-    for (var i = 0; i < members.length; i++)
-      if (_showsCohesion(
-        members[i],
-        isLinked: touching.contains(i) || sizes[_find(parent, i)]! > 1,
-      ))
-        _find(parent, i),
-  }.length;
+  return components.values.where((
+    /// Indices of connected methods.
+    List<int> component,
+  ) {
+    if (_isProperty(component, methods, touching)) return false;
+    final isLinked =
+        component.length > 1 || touching.containsKey(component.single);
+    return component.any(
+      (
+        /// Index of a method in the component.
+        int i,
+      ) => i < members.length && _showsCohesion(methods[i], isLinked: isLinked),
+    );
+  }).length;
 }
 
-/// Unions the [methods] that access the same field, and returns the indices of
-/// those that access any.
-Set<int> _linkByFields(
+/// Whether [component] is nothing but the getter and setter of one field.
+bool _isProperty(
+  /// Indices of connected methods.
+  List<int> component,
+
+  /// All methods.
+  List<MethodDeclaration> methods,
+
+  /// The fields that each method touches.
+  Map<int, Set<String>> touching,
+) {
+  final fields = <String>{for (final i in component) ...?touching[i]};
+  return fields.length == 1 &&
+      component.every(
+        (
+          /// Index of a method in the component.
+          int i,
+        ) => methods[i].isGetter || methods[i].isSetter,
+      );
+}
+
+/// Unions the [methods] that access the same field, and returns the fields by
+/// the index of each method that accesses any.
+Map<int, Set<String>> _linkByFields(
   /// Methods to connect.
   List<MethodDeclaration> methods,
 
@@ -153,11 +181,12 @@ Set<int> _linkByFields(
   List<int> parent,
 ) {
   final firstWith = <String, int>{};
-  final touching = <int>{};
+  final touching = <int, Set<String>>{};
   for (var i = 0; i < methods.length; i++) {
-    for (final name in _accessedFields(methods[i], own, ownFields)) {
+    final fields = _accessedFields(methods[i], own, ownFields);
+    if (fields.isNotEmpty) touching[i] = fields;
+    for (final name in fields) {
       _union(parent, firstWith.putIfAbsent(name, () => i), i);
-      touching.add(i);
     }
   }
   return touching;

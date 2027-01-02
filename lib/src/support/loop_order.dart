@@ -1,4 +1,5 @@
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/element/element.dart';
 
 import 'async_analysis.dart';
@@ -11,8 +12,11 @@ import 'async_analysis.dart';
 ///   of a generator (`yield`);
 /// * a step uses what an earlier one left behind: something declared outside
 ///   the loop is changed in it, and read by an awaited call or a condition;
+/// * every step puts its own value into the same variable, so that the last
+///   one wins (`result = await send(part)`);
 /// * a step awaits a call only for its effect, on an object that all steps
-///   share (`await session.insert(line)`), or awaits `Future.delayed`.
+///   share (`await session.insert(line)`, also with `.timeout(limit)` or
+///   `.toDart` behind it), or awaits `Future.delayed`.
 ///
 /// Everything else might be independent. Effects hidden inside of a called
 /// function are not seen.
@@ -138,6 +142,7 @@ void _noteChanging(
   switch (node) {
     case AssignmentExpression(:final leftHandSide):
       steps.change(leftHandSide);
+      if (_isOverwriting(node, steps)) steps.isSettled = true;
     case PrefixExpression(writeElement: != null, :final operand):
       steps.change(operand);
     case PostfixExpression(writeElement: != null, :final operand):
@@ -145,6 +150,26 @@ void _noteChanging(
     case ExpressionStatement(:final expression):
       _noteEffect(expression, steps);
   }
+}
+
+/// Whether [assignment] replaces what the step before has put into the same
+/// variable. A value that is built on the old one, or that is the same in every
+/// step, does not depend on who comes last.
+bool _isOverwriting(
+  /// An assignment in the loop's body.
+  AssignmentExpression assignment,
+
+  /// The record of the loop around it.
+  _Steps steps,
+) {
+  final target = assignment.leftHandSide;
+  if (assignment.operator.type != TokenType.EQ) return false;
+  if (target is IndexExpression) return false;
+  final written = _variablesIn(target);
+  final read = _variablesIn(assignment.rightHandSide);
+  return written.every(steps.isShared) &&
+      !written.any(read.contains) &&
+      !read.every(steps.isShared);
 }
 
 /// Records the effect of [expression], whose value nobody uses.
@@ -175,9 +200,12 @@ bool _isSharedEffect(
   _Steps steps,
 ) {
   if (call is InstanceCreationExpression) return _isDelay(call);
+  // A promise of a browser, turned into a future.
+  if (call is PropertyAccess) return _isSharedEffect(call.realTarget, steps);
   if (call is! MethodInvocation) return false;
   final target = call.realTarget;
   if (target == null) return _isOwnFunction(call.methodName.element);
+  if (isFutureTypedExpression(target)) return _isSharedEffect(target, steps);
   if (target is ThisExpression) return true;
   final variables = _variablesIn(target);
   return variables.isNotEmpty && variables.every(steps.isShared);

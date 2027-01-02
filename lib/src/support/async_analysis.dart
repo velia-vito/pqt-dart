@@ -113,8 +113,15 @@ bool _expressionReferencesVariable(
   if (expr is ParenthesizedExpression) {
     return _expressionReferencesVariable(expr.expression, variable);
   }
-  if (expr is MethodInvocation && _isFutureCombinator(expr)) {
-    return _combinatorReferencesVariable(expr, variable);
+  if (expr is MethodInvocation) {
+    if (_isFutureCombinator(expr)) {
+      return _combinatorReferencesVariable(expr, variable);
+    }
+    // `await future.timeout(limit)` waits for the future as well.
+    final target = expr.realTarget;
+    return target != null &&
+        isFutureTypedExpression(target) &&
+        _expressionReferencesVariable(target, variable);
   }
   if (expr is PropertyAccess && expr.propertyName.name == 'wait') {
     return _recordWaitReferencesVariable(expr.target, variable);

@@ -118,14 +118,14 @@ value [1][2].
 
 Per class-like declaration, the number of distinct OTHER class-like elements
 it references, via resolved elements: every `NamedType`, instance creation,
-dot shorthand, and extension `on` type, with everything `dart:core` provides
-excluded (`int`, `String`, `List`, …, and the re-exported `Future` and
-`Stream`). Member bodies and nested functions count toward the enclosing
-declaration.
+dot shorthand, and extension `on` type. Member bodies and nested functions
+count toward the enclosing declaration.
 
-Flutter's own types do not count either (`flutter`, `flutter_test`,
-`material_ui`, `cupertino_ui`, `dart:ui`): a `build` method names one for every
-row, gap and text. A sealed type counts once together with its cases, because
+What comes with the platform does not count: every `dart:` library and Flutter
+(`flutter`, `flutter_test`, `material_ui`, `cupertino_ui`). A `build` method
+names a type for every row, gap and text, and an adapter for a browser one for
+every kind of JavaScript value, which says nothing about how much of the project
+the class depends on. A sealed type counts once together with its cases, because
 Dart asks for all of them wherever the type is taken apart.
 
 Options: `enabled`, `limit`.
@@ -174,7 +174,8 @@ Total formal-parameter count — required, optional positional and named.
 Getters and setters never report. `@override` members are exempt: an
 override's parameter list is dictated by the base-class signature, so
 gating it would demand an API change the override cannot make alone. Named
-parameters that only fill a field (`this.x`, `super.x`) do not count, and
+parameters that only fill a field (`this.x`, `super.x`, or `: _x = x` for a
+private one) do not count, and
 `copyWith` is exempt: a data type or a widget has one per field, each named
 where it is given. Positional ones count, since their order can be mixed up.
 Every function expression is measured on its own parameters, wherever it appears.
@@ -257,6 +258,12 @@ do not nest — fluent chains `a.b().c()` have depth 1. Named arguments and
 spreads are transparent. Closures count toward the enclosing named
 function; nested named functions measure independently; super-constructor
 invocations (initializer lists) are never measured.
+
+The pieces of a widget tree add no level, because nesting them is how Flutter
+describes a screen: objects of Flutter's (`Padding(…)`, `EdgeInsets.all(…)`) and
+every call that returns a `Widget`, own widgets and helpers included. Other
+calls inside of the tree nest as anywhere else, so
+`Text(format(round(parse(x))))` has depth 3.
 
 Options: `enabled`, `limit`.
 
@@ -407,6 +414,8 @@ number of connected components. Members without a body (`external`, abstract)
 cannot touch a field, so they connect their callers but are not components of
 their own. Neither is an `@override` that touches nothing of the declaration,
 such as `bool get isSupported => true`: it answers a question of the supertype.
+The getter and setter of a single field are left out as well: they are a
+property, which is data like a public field.
 Extensions in the same library work on the same private fields, so they connect
 members too. Synthetic fields created for explicit getters/setters are filtered
 out, so extensions and stateless classes carry no cohesion signal and are
@@ -552,10 +561,13 @@ loop around the `await`. `Future.wait` could not replace a loop when
 * a step can end the loop (`break`, `return`) or yields a value;
 * a step uses what an earlier one changed: a variable or field from outside
   the loop that an awaited call or a condition reads;
+* every step puts its own value into the same variable, so that the last one wins
+  (`answer = await send(part)`);
 * a step awaits a call only for its effect on an object that all steps share
-  (`await session.insert(line)`), or awaits `Future.delayed`.
+  (`await session.insert(line)`, also with `.timeout(limit)` or `.toDart` behind
+  it), or awaits `Future.delayed`.
 
-The fourth point also lets independent writes to one object pass; the gate
+The last point also lets independent writes to one object pass; the gate
 prefers missing those to advising a reordering that breaks something.
 
 Options: `enabled`, `limit`.
@@ -571,7 +583,8 @@ Rationale: qualitative — awaiting independent operations one after another
 serializes their latencies; starting them all and awaiting together overlaps
 them (the canonical Dart performance guidance [25]). No numeric standard
 exists; the default 0 is the strictest stance — "any await-in-loop merits a
-look" — and `limit: 0` is legal at this gate.
+look" — and `limit: 0` is legal at this gate. `Future.wait` starts everything at
+once, so a loop that can have hundreds of steps should go in batches.
 
 ### `pqt_sync_in_async` — default 0 (zero allowed)
 
@@ -603,7 +616,8 @@ an unawaited `Future` inside an `async` function when subsequent statements
 in the same block touch the same receiver, variable, parameter, or field
 before it can return. A `Future` that is kept in a variable and awaited further
 down runs alongside the code in between on purpose; that code may read the same
-state, but not assign to it or call methods on it.
+state, but not assign to it or call methods on it. Awaiting it through
+`.timeout(limit)` or another method of `Future` is awaiting it.
 
 Options: `enabled`, `limit`.
 
@@ -623,7 +637,9 @@ closure counts only when that closure is lexically invoked). Usage is
 resolution-based, so deferred uses inside nested closures count. An empty body
 is accepted when the clause names the one exception it is for (`on NotFound`,
 not `on Exception`, `on Error` or `on Object`) and a comment in it says why
-nothing has to be done.
+nothing has to be done. With such a comment, it may catch everything if the
+`try` awaits a browser's promise (`await promise.toDart`), which is refused with a
+JavaScript value that has no Dart type to name.
 
 Options: `enabled`, `limit`.
 

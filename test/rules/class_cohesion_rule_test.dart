@@ -742,4 +742,60 @@ class Box {
 }
 ''');
   }
+
+  void test_properties_are_not_components() async {
+    // The getter and setter of one field are data, like a public field.
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Panels {
+  bool get isLeft => _isLeft;
+  bool _isLeft = false;
+  set isLeft(bool next) => _isLeft = next;
+
+  bool get isRight => _isRight;
+  bool _isRight = false;
+  set isRight(bool next) => _isRight = next;
+
+  int get count => _names.length;
+  final List<String> _names = [];
+}
+''');
+  }
+
+  void test_methods_beside_properties_still_count() async {
+    _useLimit(1);
+    final source = '''
+class Mixed {
+  int get a => _a;
+  int _a = 0;
+
+  int _b = 0;
+  void growB() => _b++;
+
+  int _c = 0;
+  void growC() => _c++;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Mixed'), 'Mixed'.length),
+    ]);
+  }
+
+  void test_getters_over_several_fields_still_count() async {
+    _useLimit(1);
+    final source = '''
+class Sums {
+  int a = 0;
+  int b = 0;
+  int get first => a + b;
+
+  int c = 0;
+  int d = 0;
+  int get second => c + d;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Sums'), 'Sums'.length),
+    ]);
+  }
 }
