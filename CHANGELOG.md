@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exception and explains itself in a comment.
 - `pqt_cyclomatic_complexity` (and with it `pqt_maintainability_index`) counts
   a switch over an enum or a sealed type as one decision, plus one per guard.
+- `pqt_coupling` no longer counts any type of the Dart SDK, as it already did
+  for `dart:core` and Flutter.
 
 ### Fixed
 

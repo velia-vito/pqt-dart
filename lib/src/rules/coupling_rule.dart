@@ -3,15 +3,18 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
+import '../support/platform_types.dart';
 import 'class_gate.dart';
 
 /// Reports class-like declarations coupled to more distinct other
 /// class-like elements than the configured limit (`coupling.limit`,
 /// default 10).
 ///
-/// What `dart:core` or Flutter provides does not count, and a sealed type
-/// counts once together with its cases: Dart asks for all of them wherever
-/// the type is taken apart.
+/// What the Dart SDK or Flutter provides does not count: it is there for every
+/// class, and says how much is on the screen or which platform is behind it,
+/// not how much of the project the class depends on. A sealed type counts once
+/// together with its cases: Dart asks for all of them wherever the type is
+/// taken apart.
 class CouplingRule extends PqtClassRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -88,7 +91,7 @@ void _collectCoupled(
 }
 
 /// Adds [element] to [refs] when it is class-like, not [ownElement] and not
-/// part of the language or the framework.
+/// part of the Dart SDK or Flutter.
 void _addCoupled(
   /// Candidate element.
   Element? element,
@@ -100,32 +103,9 @@ void _addCoupled(
   Set<Element> refs,
 ) {
   if (element == null || !_isClassLikeElement(element)) return;
-  if (_isCoreElement(element) || _isFrameworkElement(element)) return;
+  if (isPlatformElement(element)) return;
   final counted = _sealedRootOf(element);
   if (element != ownElement && counted != ownElement) refs.add(counted);
-}
-
-/// Packages that make up Flutter.
-const Set<String> _frameworkPackages = <String>{
-  'flutter',
-  'flutter_test',
-  'material_ui',
-  'cupertino_ui',
-};
-
-/// Whether [element] comes with Flutter, `dart:ui` included.
-///
-/// A `build` method names a framework class for every row, gap and text. That
-/// says how much is on the screen, not how much the widget depends on.
-bool _isFrameworkElement(
-  /// Candidate element.
-  Element element,
-) {
-  final uri = element.library?.uri;
-  if (uri == null) return false;
-  if (uri.isScheme('dart')) return uri.path == 'ui';
-  return uri.isScheme('package') &&
-      _frameworkPackages.contains(uri.pathSegments.first);
 }
 
 /// The topmost sealed supertype of [element], or [element] itself when it is
@@ -140,20 +120,6 @@ Element _sealedRootOf(
     if (parent is ClassElement && parent.isSealed) return _sealedRootOf(parent);
   }
   return element;
-}
-
-/// Whether `dart:core` provides [element], by declaring or re-exporting it.
-///
-/// `Future` and `Stream` are declared in `dart:async`, but every file gets
-/// them from `dart:core`, so they are no more of a dependency than `List`.
-bool _isCoreElement(
-  /// Candidate element.
-  Element element,
-) {
-  final name = element.name;
-  final core = element.library?.typeProvider.objectElement.library;
-  if (name == null || core == null) return false;
-  return core.exportNamespace.get2(name) == element;
 }
 
 /// Whether [element] is a class, enum, mixin, extension, or extension type.

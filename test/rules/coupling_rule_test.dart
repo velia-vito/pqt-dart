@@ -203,7 +203,8 @@ class Subject {
   }
 
   // `Future` and `Stream` are declared in dart:async but re-exported by
-  // dart:core, so they are core types too. Other dart: types still count.
+  // dart:core, so they are core types too. So is the rest of the SDK: a class
+  // is not harder to change because it has a Timer.
 
   void test_types_reexported_by_core_are_excluded() async {
     _useLimit(1);
@@ -220,10 +221,11 @@ class Subject {
 ''');
   }
 
-  void test_other_sdk_types_still_count() async {
+  void test_other_sdk_types_are_excluded() async {
     _useLimit(1);
-    final source = '''
+    await assertNoDiagnostics('''
 import 'dart:async';
+import 'dart:io';
 
 class Only {}
 
@@ -231,6 +233,29 @@ class Subject {
   Only? a;
 
   Completer<int>? b;
+
+  Timer? c;
+
+  File? d;
+}
+''');
+  }
+
+  void test_own_types_still_count_beside_sdk_types() async {
+    _useLimit(1);
+    final source = '''
+import 'dart:async';
+
+class One {}
+
+class Two {}
+
+class Subject {
+  One? a;
+
+  Two? b;
+
+  Timer? c;
 }
 ''';
     await assertDiagnostics(source, [

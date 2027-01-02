@@ -118,14 +118,14 @@ value [1][2].
 
 Per class-like declaration, the number of distinct OTHER class-like elements
 it references, via resolved elements: every `NamedType`, instance creation,
-dot shorthand, and extension `on` type, with everything `dart:core` provides
-excluded (`int`, `String`, `List`, …, and the re-exported `Future` and
-`Stream`). Member bodies and nested functions count toward the enclosing
-declaration.
+dot shorthand, and extension `on` type. Member bodies and nested functions
+count toward the enclosing declaration.
 
-Flutter's own types do not count either (`flutter`, `flutter_test`,
-`material_ui`, `cupertino_ui`, `dart:ui`): a `build` method names one for every
-row, gap and text. A sealed type counts once together with its cases, because
+What comes with the platform does not count: every `dart:` library and Flutter
+(`flutter`, `flutter_test`, `material_ui`, `cupertino_ui`). A `build` method
+names a type for every row, gap and text, and an adapter for a browser one for
+every kind of JavaScript value, which says nothing about how much of the project
+the class depends on. A sealed type counts once together with its cases, because
 Dart asks for all of them wherever the type is taken apart.
 
 Options: `enabled`, `limit`.
