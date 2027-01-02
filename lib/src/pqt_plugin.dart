@@ -27,113 +27,40 @@ import 'rules/swallowed_errors_rule.dart';
 import 'rules/sync_in_async_rule.dart';
 import 'rules/unawaited_dependency_rule.dart';
 
-/// The [Plugin] implementation that registers every pqt_dart gate.
+/// The pqt_dart analyzer plugin: all quality gates as warning rules.
 class PqtDartPlugin extends Plugin {
   @override
   String get name => 'pqt_dart';
 
   @override
-  void register(PluginRegistry registry) {
-    _registerAllRules(registry);
-  }
+  void register(PluginRegistry registry) =>
+      _rules().forEach(registry.registerWarningRule);
 }
 
-/// Complexity gate keys, in registration order.
-const List<String> _complexityGates = <String>[
-  'argument_count',
-  'cognitive',
-  'coupling',
-  'cyclomatic_complexity',
-  'halstead_volume',
-  'maintainability_index',
-  'statement_count',
+/// Every rule, and the one that reports unusable settings.
+List<AbstractAnalysisRule> _rules() => [
+  ArgumentCountRule(),
+  CognitiveComplexityRule(),
+  CouplingRule(),
+  CyclomaticComplexityRule(),
+  HalsteadVolumeRule(),
+  MaintainabilityIndexRule(),
+  StatementCountRule(),
+  CallNestingRule(),
+  ClassCohesionRule(),
+  ClassSlocRule(),
+  DuplicationRule(),
+  NestingRule(),
+  ResponseForClassRule(),
+  SlocRule(),
+  AwaitInLoopRule(),
+  SyncInAsyncRule(),
+  UnawaitedDependencyRule(),
+  DebtMarkersRule(),
+  DocCommentRule(),
+  FlagArgumentsRule(),
+  IgnoreBudgetRule(),
+  MagicNumbersRule(),
+  SwallowedErrorsRule(),
+  ConfigErrorRule(),
 ];
-
-/// Structure gate keys, in registration order.
-const List<String> _structureGates = <String>[
-  'call_nesting',
-  'class_cohesion',
-  'class_sloc',
-  'duplication',
-  'nesting',
-  'response_for_class',
-  'sloc',
-];
-
-/// Hygiene gate keys, in registration order.
-const List<String> _hygieneGates = <String>[
-  'await_in_loop',
-  'sync_in_async',
-  'unawaited_dependency',
-  'debt_markers',
-  'doc_comment',
-  'flag_arguments',
-  'ignore_budget',
-  'magic_numbers',
-  'swallowed_errors',
-];
-
-/// Registers every pqt_dart warning rule and the config-error diagnostic.
-void _registerAllRules(
-  /// The plugin registry that receives the rule registrations.
-  PluginRegistry registry,
-) {
-  for (final gate in _complexityGates) {
-    registry.registerWarningRule(_complexityRule(gate));
-  }
-  for (final gate in _structureGates) {
-    registry.registerWarningRule(_structureRule(gate));
-  }
-  for (final gate in _hygieneGates) {
-    registry.registerWarningRule(_hygieneRule(gate));
-  }
-  // Infrastructure, not a gate: surfaces an unusable pqt_dart.yaml.
-  registry.registerWarningRule(ConfigErrorRule());
-}
-
-/// Builds the complexity gate rule for [gate].
-AbstractAnalysisRule _complexityRule(
-  /// Canonical complexity gate key.
-  String gate,
-) => switch (gate) {
-  'argument_count' => ArgumentCountRule(),
-  'cognitive' => CognitiveComplexityRule(),
-  'coupling' => CouplingRule(),
-  'cyclomatic_complexity' => CyclomaticComplexityRule(),
-  'halstead_volume' => HalsteadVolumeRule(),
-  'maintainability_index' => MaintainabilityIndexRule(),
-  'statement_count' => StatementCountRule(),
-  _ => throw ArgumentError.value(gate, 'gate', 'unknown complexity gate'),
-};
-
-/// Builds the structure gate rule for [gate].
-AbstractAnalysisRule _structureRule(
-  /// Canonical structure gate key.
-  String gate,
-) => switch (gate) {
-  'call_nesting' => CallNestingRule(),
-  'class_cohesion' => ClassCohesionRule(),
-  'class_sloc' => ClassSlocRule(),
-  'duplication' => DuplicationRule(),
-  'nesting' => NestingRule(),
-  'response_for_class' => ResponseForClassRule(),
-  'sloc' => SlocRule(),
-  _ => throw ArgumentError.value(gate, 'gate', 'unknown structure gate'),
-};
-
-/// Builds the hygiene gate rule for [gate].
-AbstractAnalysisRule _hygieneRule(
-  /// Canonical hygiene gate key.
-  String gate,
-) => switch (gate) {
-  'await_in_loop' => AwaitInLoopRule(),
-  'sync_in_async' => SyncInAsyncRule(),
-  'unawaited_dependency' => UnawaitedDependencyRule(),
-  'debt_markers' => DebtMarkersRule(),
-  'doc_comment' => DocCommentRule(),
-  'flag_arguments' => FlagArgumentsRule(),
-  'ignore_budget' => IgnoreBudgetRule(),
-  'magic_numbers' => MagicNumbersRule(),
-  'swallowed_errors' => SwallowedErrorsRule(),
-  _ => throw ArgumentError.value(gate, 'gate', 'unknown hygiene gate'),
-};
