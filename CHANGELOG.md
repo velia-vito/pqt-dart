@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   single field and nothing else.
 - `pqt_swallowed_errors` accepts an explained catch of everything around a
   browser's promise.
+- `pqt_await_in_loop` advises batches where a loop can have many steps.
 
 ### Fixed
 

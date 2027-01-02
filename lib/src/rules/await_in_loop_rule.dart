@@ -55,7 +55,7 @@ class AwaitInLoopRule extends PqtFunctionRule {
     '{0} has {1} awaits inside loops, exceeding the limit of {2}.',
     correctionMessage:
         'Awaits inside a loop run one after another; consider Future.wait '
-        'to run them concurrently.',
+        'to run them concurrently, in batches if there can be many.',
     severity: DiagnosticSeverity.WARNING,
   );
 

@@ -583,7 +583,8 @@ Rationale: qualitative — awaiting independent operations one after another
 serializes their latencies; starting them all and awaiting together overlaps
 them (the canonical Dart performance guidance [25]). No numeric standard
 exists; the default 0 is the strictest stance — "any await-in-loop merits a
-look" — and `limit: 0` is legal at this gate.
+look" — and `limit: 0` is legal at this gate. `Future.wait` starts everything at
+once, so a loop that can have hundreds of steps should go in batches.
 
 ### `pqt_sync_in_async` — default 0 (zero allowed)
 
