@@ -1,8 +1,6 @@
-import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
-import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/class_cohesion_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -10,60 +8,13 @@ void main() {
   });
 }
 
-/// Builds a config that sets only the class-cohesion limit.
-PqtConfig cohesionConfigWithLimit(int limit) => PqtConfig.parseYaml('''
-gates:
-  class_cohesion:
-    limit: $limit
-''');
-
-/// Builds a config that disables the class-cohesion gate. The [limit] keeps
-/// a firing-capable value so the disabled test is not vacuous (the rule
-/// would report everything at that limit if enabled).
-PqtConfig cohesionConfigDisabled(int limit) => PqtConfig.parseYaml('''
-gates:
-  class_cohesion:
-    enabled: false
-    limit: $limit
-''');
-
 @reflectiveTest
-class ClassCohesionRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = ClassCohesionRule();
-    super.setUp();
-  }
-
-  /// Swaps the registered rule instance so a test can run with a custom
-  /// config while keeping the same rule name (and analysis options).
-  void _useRule(ClassCohesionRule rule) {
-    this.rule = rule;
-    Registry.ruleRegistry.registerLintRule(rule);
-  }
-
-  void _useLimit(int limit) =>
-      _useRule(ClassCohesionRule(cohesionConfigWithLimit(limit)));
-
-  // ---------------------------------------------------------------------
-  // LCOM4 (Hitz & Montazeri 1995): the graph's nodes are the declaration's
-  // OWN instance methods (constructors are not methods; STATIC methods are
-  // excluded — they cannot touch instance fields); two methods are
-  // connected when they access the SAME instance field of the declaration.
-  // LCOM4 = the number of connected components; a method accessing no
-  // instance field is an isolated node. A declaration with no eligible own
-  // instance field is skipped entirely. The gate fires when the component
-  // count EXCEEDS the limit (`class_cohesion`, default 2). 1 = fully
-  // cohesive.
-  // ---------------------------------------------------------------------
-
-  // Beta's three methods each touch a DIFFERENT own field: no shared
-  // field, every method isolated -> 3 components. Fires at limit 2 (the
-  // default), clean at limit 3.
+class ClassCohesionRuleTest extends PqtRuleTest {
+  ClassCohesionRuleTest() : super('class_cohesion', ClassCohesionRule.new);
 
   void test_three_isolated_methods_fire_at_default_limit() async {
-    _useLimit(2);
-    final source = '''
+    useLimit(2);
+    await assertFires('''
 class Beta {
   int x = 0;
   int y = 0;
@@ -81,14 +32,11 @@ class Beta {
     z = 3;
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Beta'), 'Beta'.length),
-    ]);
+''', 'Beta');
   }
 
   void test_three_isolated_methods_clean_at_limit_3() async {
-    _useLimit(3);
+    useLimit(3);
     await assertNoDiagnostics('''
 class Beta {
   int x = 0;
@@ -116,7 +64,7 @@ class Beta {
   // mixins, pure interfaces) with no cohesion signal. Now skipped.
 
   void test_fieldless_class_like_is_skipped() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Beta {
   void m1() {}
@@ -134,7 +82,7 @@ class Beta {
   // links m3 to the x-pair.
 
   void test_shared_field_connects_the_pair() async {
-    _useLimit(2);
+    useLimit(2);
     await assertNoDiagnostics('''
 class Alpha {
   int x = 0;
@@ -156,8 +104,8 @@ class Alpha {
   }
 
   void test_two_components_fire_at_limit_1() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 class Alpha {
   int x = 0;
   int y = 0;
@@ -174,10 +122,7 @@ class Alpha {
     y = 3;
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Alpha'), 'Alpha'.length),
-    ]);
+''', 'Alpha');
   }
 
   // Every access form must connect to the SAME field x: bare, `this.x`,
@@ -186,7 +131,7 @@ class Alpha {
   // If ANY form were missed, the class would split and fire.
 
   void test_all_access_forms_connect() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Gamma {
   int x = 0;
@@ -217,7 +162,7 @@ class Gamma {
   // exclusion; bare writes already resolved past the guard).
 
   void test_bare_reads_and_updates_connect() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Eta {
   int x = 0;
@@ -244,8 +189,8 @@ class Eta {
   // -> fires at limit 2. Base itself has no methods.
 
   void test_foreign_and_super_access_do_not_connect() async {
-    _useLimit(2);
-    final source = '''
+    useLimit(2);
+    await assertFires('''
 class Base {
   int tag = 0;
 }
@@ -265,10 +210,7 @@ class Delta extends Base {
     tag = 3;
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Delta'), 'Delta'.length),
-    ]);
+''', 'Delta');
   }
 
   // Static fields never count (instance fields only) and a LOCAL shadowing
@@ -278,8 +220,8 @@ class Delta extends Base {
   // connected, m1/m2 would merge and the class would be clean.
 
   void test_static_and_shadowed_are_isolated() async {
-    _useLimit(2);
-    final source = '''
+    useLimit(2);
+    await assertFires('''
 class Epsilon {
   static int s = 0;
   int x = 0;
@@ -298,10 +240,7 @@ class Epsilon {
     x = 5;
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Epsilon'), 'Epsilon'.length),
-    ]);
+''', 'Epsilon');
   }
 
   // Static-method exclusion (audit fix): a static method cannot touch
@@ -311,7 +250,7 @@ class Epsilon {
   // limit 2, fires at limit 1.
 
   void test_static_methods_are_excluded_nodes() async {
-    _useLimit(2);
+    useLimit(2);
     await assertNoDiagnostics('''
 class Pi {
   static int s = 0;
@@ -335,8 +274,8 @@ class Pi {
   }
 
   void test_static_methods_excluded_fire_at_limit_1() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 class Pi {
   static int s = 0;
   int x = 0;
@@ -355,8 +294,7 @@ class Pi {
 
   void m3() {}
 }
-''';
-    await assertDiagnostics(source, [lint(source.indexOf('Pi'), 'Pi'.length)]);
+''', 'Pi');
   }
 
   // Enums are measured like classes. Enum CONSTANTS are not instance
@@ -365,8 +303,8 @@ class Pi {
   // limit 2.
 
   void test_enum_methods_are_isolated() async {
-    _useLimit(2);
-    final source = '''
+    useLimit(2);
+    await assertFires('''
 enum Zeta {
   a,
   b;
@@ -381,17 +319,14 @@ enum Zeta {
 
   int m3() => z;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Zeta'), 'Zeta'.length),
-    ]);
+''', 'Zeta');
   }
 
   // Mixins own instance fields like classes: bump (bare) and reset
   // (`this.`) share tag -> 1 component -> clean even at limit 1.
 
   void test_mixin_field_shares_connect() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 mixin Eta {
   int tag = 0;
@@ -413,7 +348,7 @@ mixin Eta {
   // anchor branch in the rule stays for robustness.
 
   void test_anonymous_extension_is_fieldless_skipped() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 extension on int {
   int a() => 1;
@@ -436,8 +371,8 @@ void tail() {}
   // fields, so the members are methods.)
 
   void test_extension_type_methods_are_measured() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 extension type Counter(int id) {
   int bump() => id + 1;
 
@@ -445,14 +380,11 @@ extension type Counter(int id) {
 
   int away() => 0;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Counter'), 'Counter'.length),
-    ]);
+''', 'Counter');
   }
 
   void test_disabled_gate_is_quiet() async {
-    _useRule(ClassCohesionRule(cohesionConfigDisabled(1)));
+    use('enabled: false, limit: 1');
     await assertNoDiagnostics('''
 class Beta {
   void m1() {}
@@ -468,7 +400,7 @@ class Beta {
   // constructors -> no methods -> never measured -> clean at limit 1.
 
   void test_classes_without_methods_are_quiet() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Theta {
   int x = 0;
@@ -485,7 +417,7 @@ class Iota {
   }
 
   void test_extension_with_explicit_getters_is_fieldless_skipped() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 extension ExGetters on int {
   int get a => this + 1;
@@ -496,7 +428,7 @@ extension ExGetters on int {
   }
 
   void test_method_call_edge_connects_components_lcom4() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Caller {
   int x = 0;
@@ -514,7 +446,7 @@ class Caller {
   // element of its own. Plain, compound and increment forms all connect.
 
   void test_setter_call_edges_connect_components_lcom4() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Player {
   int _volume = 0;
@@ -542,7 +474,7 @@ class Player {
 
   void test_write_only_setter_connects_its_callers() async {
     // `reset` touches no field; only the setter call joins it to the rest.
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Player {
   int _volume = 0;
@@ -562,7 +494,7 @@ class Player {
   // their own, but still connect the methods that call them.
 
   void test_external_members_are_not_components() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 extension type Store(Object _) {
   external void open();
@@ -575,7 +507,7 @@ extension type Store(Object _) {
   }
 
   void test_abstract_members_are_not_components() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 abstract class Shape {
   int x = 0;
@@ -592,7 +524,7 @@ abstract class Shape {
   }
 
   void test_bodiless_member_connects_its_callers() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 abstract class Shape {
   int x = 0;
@@ -610,8 +542,8 @@ abstract class Shape {
   }
 
   void test_methods_with_bodies_still_count_beside_external_ones() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 extension type Store(int id) {
   external void open();
 
@@ -619,17 +551,14 @@ extension type Store(int id) {
 
   int away() => 0;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Store'), 'Store'.length),
-    ]);
+''', 'Store');
   }
 
   // An override that touches nothing of the declaration answers a question
   // of the supertype; one with fields of its own still counts.
 
   void test_overrides_that_only_answer_are_not_components() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 abstract class Fonts {
   bool get isSupported;
@@ -655,8 +584,8 @@ class ListedFonts implements Fonts {
   }
 
   void test_overrides_with_separate_fields_still_count() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 abstract class Both {
   int one();
 
@@ -673,16 +602,13 @@ class Mixed implements Both {
   @override
   int two() => b;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Mixed'), 'Mixed'.length),
-    ]);
+''', 'Mixed');
   }
 
   // Extensions of the library work on the same private fields.
 
   void test_extension_in_the_library_connects_members() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Service {
   int _open = 0;
@@ -704,8 +630,8 @@ extension ServiceState on Service {
   }
 
   void test_extension_on_another_type_connects_nothing() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 class Service {
   int open = 0;
   int saved = 0;
@@ -724,14 +650,11 @@ class Other {}
 extension OtherState on Other {
   int waiting(Service s) => s.open - s.saved;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Service'), 'Service'.length),
-    ]);
+''', 'Service');
   }
 
   void test_getter_call_edge_connects_components_lcom4() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Box {
   int _x = 0;
@@ -745,7 +668,7 @@ class Box {
 
   void test_properties_are_not_components() async {
     // The getter and setter of one field are data, like a public field.
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Panels {
   bool get isLeft => _isLeft;
@@ -763,8 +686,8 @@ class Panels {
   }
 
   void test_methods_beside_properties_still_count() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 class Mixed {
   int get a => _a;
   int _a = 0;
@@ -775,15 +698,12 @@ class Mixed {
   int _c = 0;
   void growC() => _c++;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Mixed'), 'Mixed'.length),
-    ]);
+''', 'Mixed');
   }
 
   void test_getters_over_several_fields_still_count() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 class Sums {
   int a = 0;
   int b = 0;
@@ -793,9 +713,6 @@ class Sums {
   int d = 0;
   int get second => c + d;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Sums'), 'Sums'.length),
-    ]);
+''', 'Sums');
   }
 }

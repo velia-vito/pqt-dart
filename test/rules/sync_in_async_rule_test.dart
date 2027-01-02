@@ -1,6 +1,6 @@
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 import 'package:pqt_dart/src/rules/sync_in_async_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -9,10 +9,11 @@ void main() {
 }
 
 @reflectiveTest
-class SyncInAsyncRuleTest extends AnalysisRuleTest {
+class SyncInAsyncRuleTest extends PqtRuleTest {
+  SyncInAsyncRuleTest() : super('sync_in_async', SyncInAsyncRule.new);
+
   @override
   void setUp() {
-    rule = SyncInAsyncRule();
     super.setUp();
     // Extend mock dart:io with heavy blocking calls absent from mock_sdk.
     final ioFile = getFile('${sdkRoot.path}/lib/io/io.dart');

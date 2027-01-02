@@ -1,8 +1,6 @@
-import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
-import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/halstead_volume_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -10,71 +8,25 @@ void main() {
   });
 }
 
-/// Builds a config that sets only the halstead-volume limit.
-PqtConfig halsteadConfigWithLimit(int limit) => PqtConfig.parseYaml('''
-gates:
-  halstead_volume:
-    limit: $limit
-''');
-
-/// Builds a config that disables the halstead-volume gate.
-PqtConfig halsteadConfigDisabled() => PqtConfig.parseYaml('''
-gates:
-  halstead_volume:
-    enabled: false
-''');
-
 @reflectiveTest
-class HalsteadVolumeRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = HalsteadVolumeRule();
-    super.setUp();
-  }
-
-  /// Swaps the registered rule instance so a test can run with a custom
-  /// config while keeping the same rule name (and analysis options).
-  void _useRule(HalsteadVolumeRule rule) {
-    this.rule = rule;
-    Registry.ruleRegistry.registerLintRule(rule);
-  }
-
-  void _useLimit(int limit) =>
-      _useRule(HalsteadVolumeRule(halsteadConfigWithLimit(limit)));
-
-  // ---------------------------------------------------------------------
-  // Hand-computed boundary pair.
-  //
-  //   int add(int a, int b) { return a + b; }
-  //
-  // Tokens (comments excluded, none here): int, add, (, int, a, ',', int,
-  // b, ), '{', return, a, +, b, ';', '}' -> N = 16.
-  // Operands (identifiers + literals): int, add, int, a, int, b, a, b ->
-  // N2 = 8, distinct {int, add, a, b} = 4. Operators (TRUE operators
-  // only): + -> N1 = 1, distinct {'+'} = 1. Everything else -- '(', ',',
-  // ')', '{', return, ';', '}' -- counts toward N only.
-  // n = 4 + 1 = 5.
-  // V = N * log2(n) = 16 * log2(5) ~= 37.15.
-  // ---------------------------------------------------------------------
+class HalsteadVolumeRuleTest extends PqtRuleTest {
+  HalsteadVolumeRuleTest() : super('halstead_volume', HalsteadVolumeRule.new);
 
   void test_sixteen_tokens_five_distinct_violates_at_limit_37() async {
     // Classical Halstead excludes punctuation/delimiters/non-operator
     // keywords from both N and n: operands {int, add, a, b} (8 occ,
     // 4 dist) + operator {'+'} (1 occ, 1 dist) -> N=9, n=5,
     // V = 9 * log2(5) ~= 20.90.
-    _useLimit(20);
-    final source = '''
+    useLimit(20);
+    await assertFires('''
 int add(int a, int b) {
   return a + b;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('add'), 'add'.length),
-    ]);
+''', 'add');
   }
 
   void test_same_function_is_clean_at_limit_38() async {
-    _useLimit(21);
+    useLimit(21);
     await assertNoDiagnostics('''
 int add(int a, int b) {
   return a + b;
@@ -90,7 +42,7 @@ int add(int a, int b) {
   // ---------------------------------------------------------------------
 
   void test_documented_function_measures_same_volume() async {
-    _useLimit(20);
+    useLimit(20);
     final source = '''
 /// Adds two numbers.
 ///
@@ -116,7 +68,7 @@ int add(int a, int b) {
   // ---------------------------------------------------------------------
 
   void test_empty_body_has_zero_volume() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 void noop() {}
 ''');
@@ -138,14 +90,11 @@ void noop() {}
     // Classical Halstead: noop -> operands {noop, sink, 1} (N=3, n=3,
     // V = 3 * log2(3) ~= 4.75); sink -> N=3, n=3, V ~= 4.75.
     // Give noop one extra call so only noop exceeds limit 6.
-    _useLimit(6);
-    final source = '''
+    useLimit(6);
+    await assertFires('''
 void noop() { sink(1); sink(2); }
 void sink(int x) {}
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('noop'), 'noop'.length),
-    ]);
+''', 'noop');
   }
 
   // ---------------------------------------------------------------------
@@ -154,7 +103,7 @@ void sink(int x) {}
   // ---------------------------------------------------------------------
 
   void test_comments_are_excluded() async {
-    _useLimit(30);
+    useLimit(30);
     // Excluding comments: int, noop, (, ), '{', return, 1, ';', '}'
     // -> N = 9. Operands {int, noop, 1} = 3 distinct; `return` is a
     // keyword (N only); no true operators -> n = 3.
@@ -182,7 +131,7 @@ int noop() {
   // ---------------------------------------------------------------------
 
   void test_nested_named_functions_are_measured_independently() async {
-    _useLimit(95);
+    useLimit(95);
     final source = '''
 void outerFn() {
   void innerFn() {
@@ -215,7 +164,7 @@ void sink(int x) {}
   void test_methods_and_constructors_are_measured() async {
     // Classical Halstead: Epsilon()/zeta() each have 5 operands (N=5,
     // n=4, V=10.0 > 7); sink has N=3, n=3, V ~= 4.75 <= 7.
-    _useLimit(7);
+    useLimit(7);
     final source = '''
 class Epsilon {
   Epsilon() {
@@ -240,7 +189,7 @@ void sink(int x) {}
   }
 
   void test_disabled_gate_reports_nothing() async {
-    _useRule(HalsteadVolumeRule(halsteadConfigDisabled()));
+    use('enabled: false');
     final source = '''
 void eta() {
   sink(0);
@@ -260,7 +209,7 @@ void sink(int x) {}
   // ---------------------------------------------------------------------
 
   void test_standalone_closure_violates() async {
-    _useLimit(3);
+    useLimit(3);
     final closure = '() => 1 + 2';
     final source = 'final handler = $closure;\n';
     // 6 tokens ('(', ')', '=>', 1, '+', 2): operands {1, 2} = 2,
@@ -271,7 +220,7 @@ void sink(int x) {}
   }
 
   void test_nested_standalone_closures_report_outer_only() async {
-    _useLimit(3);
+    useLimit(3);
     final outer = '''() {
   final inner = () => 1 + 2;
 }''';

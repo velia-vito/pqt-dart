@@ -1,8 +1,7 @@
-import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/flag_arguments_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -10,55 +9,12 @@ void main() {
   });
 }
 
-/// Builds a config that sets only the flag-arguments limit.
-PqtConfig flagConfigWithLimit(int limit) => PqtConfig.parseYaml('''
-gates:
-  flag_arguments:
-    limit: $limit
-''');
-
-/// Builds a config that disables the flag-arguments gate. The [limit]
-/// keeps a firing-capable value so the disabled test is not vacuous (the
-/// rule would report everything at that limit if enabled).
-PqtConfig flagConfigDisabled(int limit) => PqtConfig.parseYaml('''
-gates:
-  flag_arguments:
-    enabled: false
-    limit: $limit
-''');
-
 @reflectiveTest
-class FlagArgumentsRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = FlagArgumentsRule();
-    super.setUp();
-  }
-
-  /// Swaps the registered rule instance so a test can run with a custom
-  /// config while keeping the same rule name (and analysis options).
-  void _useRule(FlagArgumentsRule rule) {
-    this.rule = rule;
-    Registry.ruleRegistry.registerLintRule(rule);
-  }
-
-  void _useLimit(int limit) =>
-      _useRule(FlagArgumentsRule(flagConfigWithLimit(limit)));
-
-  // ---------------------------------------------------------------------
-  // A parameter counts when its RESOLVED element type is core bool
-  // (isDartCoreBool semantics, probe-verified): positional AND named;
-  // nullable `bool?` counts; typedef'd bools count; field formals
-  // resolve from the field. Containers (`List<bool>`), function types
-  // (`bool Function()`) and untyped parameters never count. The gate
-  // fires when the count EXCEEDS the limit (`flag_arguments`, default
-  // 1). Scope = the function family: top-level functions, methods
-  // (setters included), constructors, standalone function expressions;
-  // local functions measure on their own, nested closures fold away.
-  // ---------------------------------------------------------------------
+class FlagArgumentsRuleTest extends PqtRuleTest {
+  FlagArgumentsRuleTest() : super('flag_arguments', FlagArgumentsRule.new);
 
   void test_two_positional_bools_fire_at_limit_1() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 void f(bool a, bool b) {}
 ''';
@@ -66,7 +22,7 @@ void f(bool a, bool b) {}
   }
 
   void test_two_positional_bools_clean_at_limit_2() async {
-    _useLimit(2);
+    useLimit(2);
     await assertNoDiagnostics('''
 void f(bool a, bool b) {}
 ''');
@@ -76,7 +32,7 @@ void f(bool a, bool b) {}
   // avoid_positional_boolean_parameters lint covers positional only).
 
   void test_named_bools_count() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 void f({required bool a, bool b = false}) {}
 ''';
@@ -84,7 +40,7 @@ void f({required bool a, bool b = false}) {}
   }
 
   void test_one_bool_among_others_is_clean() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 void f(bool a, {int b = 0, String c = 'x'}) {}
 ''');
@@ -94,7 +50,7 @@ void f(bool a, {int b = 0, String c = 'x'}) {}
   // function types returning bools never count.
 
   void test_container_and_function_types_do_not_count() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 void f(List<bool> a, bool Function() b, Map<String, bool> c) {}
 ''');
@@ -104,7 +60,7 @@ void f(List<bool> a, bool Function() b, Map<String, bool> c) {}
   // 2 -> fires at the ctor's errorRange (the class name).
 
   void test_field_formals_resolve_from_fields() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 class C {
   bool a;
@@ -122,7 +78,7 @@ class C {
   // still a flag (documented semantics).
 
   void test_nullable_bools_count() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 void f(bool? a, bool? b) {}
 ''';
@@ -132,7 +88,7 @@ void f(bool? a, bool? b) {}
   // Resolution-based counting: a typedef aliasing bool resolves to bool.
 
   void test_typedef_bools_count() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 typedef Flag = bool;
 
@@ -146,7 +102,7 @@ void f(Flag a, Flag b) {}
   // class name at the ctor site), the method (name token). Source order.
 
   void test_all_function_forms_measured() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 final handler = (bool a, bool b) => a;
 
@@ -171,7 +127,7 @@ class K {
   // clean even at limit 1.
 
   void test_nested_closure_folds_away() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 void outer() {
   final cl = (bool a, bool b) => a;
@@ -184,15 +140,12 @@ void outer() {
   // fires, at its own name.
 
   void test_local_function_measured_on_its_own() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 void outer() {
   void inner(bool a, bool b) {}
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('inner'), 'inner'.length),
-    ]);
+''', 'inner');
   }
 
   // Setters are methods and their parameter counts — but the language
@@ -201,7 +154,7 @@ void outer() {
   // the count == limit boundary for the setter form: clean.
 
   void test_single_bool_setter_is_clean() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class S {
   set enabled(bool v) {}
@@ -210,7 +163,7 @@ class S {
   }
 
   void test_disabled_gate_is_quiet() async {
-    _useRule(FlagArgumentsRule(flagConfigDisabled(1)));
+    use('enabled: false, limit: 1');
     await assertNoDiagnostics('''
 void f(bool a, bool b) {}
 ''');
@@ -226,7 +179,7 @@ void f(bool a, bool b) {}
   // the adjudication are pinned here: the annotated override is EXEMPT,
   // the identical un-annotated member still fires.
   void test_override_member_is_exempt() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 abstract class Base {
   void run(bool a, bool b);
@@ -246,7 +199,7 @@ class Impl extends Base {
   }
 
   void test_unannotated_same_shape_still_fires() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 abstract class Base {
   void run(bool a, bool b);
@@ -278,7 +231,7 @@ class Query {
   }
 
   void test_split_positional_and_named_flag_limits_clean() async {
-    _useRule(
+    useRule(
       FlagArgumentsRule(
         PqtConfig.parseYaml('''
 gates:
@@ -294,7 +247,7 @@ void ok({bool a = false, bool b = false}) {}
   }
 
   void test_split_positional_flag_limit_fires() async {
-    _useRule(
+    useRule(
       FlagArgumentsRule(
         PqtConfig.parseYaml('''
 gates:
@@ -304,22 +257,17 @@ gates:
 '''),
       ),
     );
-    final source = '''
+    await assertFires(
+      '''
 void bad(bool a, {bool b = false}) {}
-''';
-    await assertDiagnostics(source, [
-      lint(
-        source.indexOf('bad'),
-        'bad'.length,
-        messageContainsAll: [
-          '1 positional boolean parameters, exceeding the limit of 0',
-        ],
-      ),
-    ]);
+''',
+      'bad',
+      says: ['1 positional boolean parameters, exceeding the limit of 0'],
+    );
   }
 
   void test_split_named_flag_limit_fires() async {
-    _useRule(
+    useRule(
       FlagArgumentsRule(
         PqtConfig.parseYaml('''
 gates:
@@ -328,32 +276,24 @@ gates:
 '''),
       ),
     );
-    final source = '''
+    await assertFires(
+      '''
 void bad({bool a = false, bool b = false}) {}
-''';
-    await assertDiagnostics(source, [
-      lint(
-        source.indexOf('bad'),
-        'bad'.length,
-        messageContainsAll: [
-          '2 named boolean parameters, exceeding the limit of 1',
-        ],
-      ),
-    ]);
+''',
+      'bad',
+      says: ['2 named boolean parameters, exceeding the limit of 1'],
+    );
   }
 
   void test_primary_constructor_is_measured() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 class Flags(final bool a, final bool b);
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Flags'), 'Flags'.length),
-    ]);
+''', 'Flags');
   }
 
   void test_named_flags_stored_in_private_fields_do_not_count() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Panels {
   Panels({bool isLeft = true, bool isRight = true})
@@ -369,7 +309,7 @@ class Panels {
   }
 
   void test_positional_flags_stored_in_private_fields_still_count() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 class Panels {
   Panels(bool isLeft, bool isRight) : _isLeft = isLeft, _isRight = isRight;

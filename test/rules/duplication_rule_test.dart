@@ -1,15 +1,14 @@
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
-import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/duplication_rule.dart';
 import 'package:pqt_dart/src/support/duplicate_store.dart';
 import 'package:pqt_dart/src/support/fingerprint.dart';
 import 'package:test/test.dart'
     show addTearDown, containsAll, expect, greaterThan, isNotEmpty;
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 /// Parses [content] and returns its fingerprint-relevant tokens.
 List<SourceToken> tokensOf(String content) => extractTokens(
@@ -36,7 +35,9 @@ gates:
 ''');
 
 @reflectiveTest
-class DuplicationRuleTest extends AnalysisRuleTest {
+class DuplicationRuleTest extends PqtRuleTest {
+  DuplicationRuleTest() : super('duplication', DuplicationRule.new);
+
   late Directory tempRoot;
   late DuplicateStore store;
 
@@ -47,15 +48,8 @@ class DuplicationRuleTest extends AnalysisRuleTest {
       if (tempRoot.existsSync()) tempRoot.deleteSync(recursive: true);
     });
     store = DuplicateStore(tempRoot.path);
-    rule = DuplicationRule(dupConfig(), store);
     super.setUp();
-  }
-
-  /// Swaps the registered rule instance so a test can run with a custom
-  /// config while keeping the same rule name (and analysis options).
-  void _useRule(DuplicationRule rule) {
-    this.rule = rule;
-    Registry.ruleRegistry.registerLintRule(rule);
+    useRule(DuplicationRule(dupConfig(), store));
   }
 
   /// Records [content] into the store as ANOTHER file's fingerprint. The
@@ -93,7 +87,7 @@ class DuplicationRuleTest extends AnalysisRuleTest {
   // ---------------------------------------------------------------------
 
   void test_in_file_duplicate_region_fires() async {
-    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 6), store));
     final source = '''
 void compute(int a, int b) {}
 
@@ -108,7 +102,7 @@ void f() {
   }
 
   void test_unique_regions_are_clean() async {
-    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 6), store));
     await assertNoDiagnostics('''
 void compute(int a, int b) {}
 
@@ -123,7 +117,7 @@ void f() {
 
   void test_cross_file_duplicate_fires() async {
     _recordOtherFile('void h() { int q = 0; compute(1, 2); print(0); }');
-    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 6), store));
     final source = '''
 void compute(int a, int b) {}
 
@@ -148,7 +142,7 @@ void f() {
 
   void test_cross_file_region_names_counterpart_file() async {
     _recordOtherFile('void h() { int q = 0; compute(1, 2); print(0); }');
-    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 6), store));
     final source = '''
 void compute(int a, int b) {}
 
@@ -180,7 +174,7 @@ void f() {
       minTokens: 6,
       content: second,
     );
-    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 6), store));
     final source = '''
 void compute(int a, int b) {}
 
@@ -202,7 +196,7 @@ void f() {
   }
 
   void test_in_file_regions_carry_no_counterpart_suffix() async {
-    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 6), store));
     final source = '''
 void compute(int a, int b) {}
 
@@ -230,7 +224,7 @@ void f() {
 
   void test_files_for_lists_the_files_holding_a_gram() async {
     _recordOtherFile('void h() { int q = 0; compute(1, 2); print(0); }');
-    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 6), store));
     final source = '''
 void compute(int a, int b) {}
 
@@ -258,7 +252,7 @@ void f() {
   // when no other fingerprint is recorded.
 
   void test_same_file_without_other_fingerprint_is_clean() async {
-    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 6), store));
     await assertNoDiagnostics('''
 void compute(int a, int b) {}
 
@@ -276,7 +270,7 @@ void f() {
 
   void test_fires_just_above_limit_percent() async {
     _recordOtherFile('void h() { int q = 0; compute(1, 2); print(0); }');
-    _useRule(DuplicationRule(dupConfig(limitPercent: 49, minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(limitPercent: 49, minTokens: 6), store));
     final source = '''
 void compute(int a, int b) {}
 
@@ -291,7 +285,7 @@ void f() {
 
   void test_clean_below_limit_percent() async {
     _recordOtherFile('void h() { int q = 0; compute(1, 2); print(0); }');
-    _useRule(DuplicationRule(dupConfig(limitPercent: 51, minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(limitPercent: 51, minTokens: 6), store));
     await assertNoDiagnostics('''
 void compute(int a, int b) {}
 
@@ -303,7 +297,7 @@ void f() {
 
   void test_limit_zero_fires_on_any_duplication() async {
     _recordOtherFile('void h() { int q = 0; compute(1, 2); print(0); }');
-    _useRule(DuplicationRule(dupConfig(limitPercent: 0, minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(limitPercent: 0, minTokens: 6), store));
     final source = '''
 void compute(int a, int b) {}
 
@@ -318,9 +312,7 @@ void f() {
 
   void test_limit_100_never_fires() async {
     _recordOtherFile('void h() { int q = 0; compute(1, 2); print(0); }');
-    _useRule(
-      DuplicationRule(dupConfig(limitPercent: 100, minTokens: 6), store),
-    );
+    useRule(DuplicationRule(dupConfig(limitPercent: 100, minTokens: 6), store));
     await assertNoDiagnostics('''
 void compute(int a, int b) {}
 
@@ -338,7 +330,7 @@ void f() {
       'void h() { int q = 0; compute(1, 2); print(0); }',
       minTokens: 20,
     );
-    _useRule(DuplicationRule(dupConfig(minTokens: 20), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 20), store));
     await assertNoDiagnostics('''
 void compute(int a, int b) {}
 
@@ -349,7 +341,7 @@ void f() {
   }
 
   void test_file_smaller_than_min_tokens_is_clean() async {
-    _useRule(DuplicationRule(dupConfig(), store)); // default min_tokens 50
+    useRule(DuplicationRule(dupConfig(), store)); // default min_tokens 50
     await assertNoDiagnostics('void f() {}'); // 6 tokens < 50
   }
 
@@ -358,7 +350,7 @@ void f() {
   // keep counting toward cross-file matches.
 
   void test_shrunken_file_evicts_its_stale_fingerprint() async {
-    _useRule(DuplicationRule(dupConfig(minTokens: 8), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 8), store));
     const stale = 'void h() { int q = 0; compute(1, 2); print(0); }';
     final staleTokens = tokensOf(stale);
     final staleGrams = computeGrams(staleTokens, 8);
@@ -385,7 +377,7 @@ void f() {
   // duplicates (the analyzer's chain skips them; extractTokens guards).
 
   void test_identical_comments_do_not_count() async {
-    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 6), store));
     await assertNoDiagnostics('''
 /* compute ( 1 , 2 ) ; */
 /* compute ( 1 , 2 ) ; */
@@ -399,7 +391,7 @@ void f() {
   // renamed copies fire, code that Dart or a supertype dictates does not.
 
   void test_renamed_straight_line_copy_fires() async {
-    _useRule(DuplicationRule(dupConfig(minTokens: 25), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 25), store));
     final source = '''
 int g(int a) => a;
 
@@ -426,7 +418,7 @@ int h(int x, int y) {
 
   void test_same_shape_with_other_wiring_is_clean() async {
     // As above, but `h` passes its values on differently.
-    _useRule(DuplicationRule(dupConfig(minTokens: 25), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 25), store));
     await assertNoDiagnostics('''
 int g(int a) => a;
 
@@ -445,7 +437,7 @@ int h(int x, int y) {
   }
 
   void test_same_control_flow_with_other_wiring_fires() async {
-    _useRule(DuplicationRule(dupConfig(minTokens: 25), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 25), store));
     final source = '''
 int f(int a, int b) {
   if (a > b) return a - b;
@@ -467,7 +459,7 @@ int h(int x, int y) {
   }
 
   void test_data_type_members_are_clean() async {
-    _useRule(DuplicationRule(dupConfig(minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 6), store));
     await assertNoDiagnostics('''
 class A {
   const A({required this.x, this.y});
@@ -494,7 +486,7 @@ class B {
   }
 
   void test_override_signatures_are_clean() async {
-    _useRule(DuplicationRule(dupConfig(minTokens: 8), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 8), store));
     await assertNoDiagnostics('''
 abstract class Base {
   int run(int times, String name, {required bool isLast});
@@ -513,7 +505,7 @@ class B extends Base {
   }
 
   void test_copied_override_body_fires() async {
-    _useRule(DuplicationRule(dupConfig(minTokens: 8), store));
+    useRule(DuplicationRule(dupConfig(minTokens: 8), store));
     final source = '''
 abstract class Base {
   int run(int times);
@@ -545,7 +537,7 @@ class B extends Base {
   }
 
   void test_disabled_gate_is_quiet() async {
-    _useRule(DuplicationRule(dupConfig(enabled: false, minTokens: 6), store));
+    useRule(DuplicationRule(dupConfig(enabled: false, minTokens: 6), store));
     await assertNoDiagnostics('''
 void compute(int a, int b) {}
 

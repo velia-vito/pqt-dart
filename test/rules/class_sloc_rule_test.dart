@@ -1,8 +1,6 @@
-import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
-import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/class_sloc_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -10,42 +8,23 @@ void main() {
   });
 }
 
-PqtConfig classSlocConfig(int limit) => PqtConfig.parseYaml('''
-gates:
-  class_sloc:
-    limit: $limit
-''');
-
 @reflectiveTest
-class ClassSlocRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = ClassSlocRule();
-    super.setUp();
-  }
-
-  void _useLimit(int limit) {
-    final next = ClassSlocRule(classSlocConfig(limit));
-    rule = next;
-    Registry.ruleRegistry.registerLintRule(next);
-  }
+class ClassSlocRuleTest extends PqtRuleTest {
+  ClassSlocRuleTest() : super('class_sloc', ClassSlocRule.new);
 
   void test_class_over_limit_violates() async {
-    _useLimit(3);
-    final source = '''
+    useLimit(3);
+    await assertFires('''
 class Big {
   int a = 1;
   int b = 2;
   int c = 3;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Big'), 'Big'.length),
-    ]);
+''', 'Big');
   }
 
   void test_class_at_limit_is_clean() async {
-    _useLimit(5);
+    useLimit(5);
     await assertNoDiagnostics('''
 class Small {
   int a = 1;
@@ -56,7 +35,7 @@ class Small {
   }
 
   void test_blank_and_comment_lines_excluded() async {
-    _useLimit(3);
+    useLimit(3);
     await assertNoDiagnostics('''
 class Commented {
   // comment
@@ -68,7 +47,7 @@ class Commented {
   }
 
   void test_enum_and_extension_are_measured() async {
-    _useLimit(2);
+    useLimit(2);
     final source = '''
 enum Color {
   red,

@@ -1,8 +1,7 @@
-import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/doc_comment_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -18,45 +17,18 @@ gates:
     check_private: $checkPrivate
 ''');
 
-/// Builds a config that disables the doc-comment gate.
-PqtConfig docConfigDisabled() => PqtConfig.parseYaml('''
-gates:
-  doc_comment:
-    enabled: false
-''');
-
 @reflectiveTest
-class DocCommentRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = DocCommentRule();
-    super.setUp();
-  }
-
-  /// Swaps the registered rule instance so a test can run with a custom
-  /// config while keeping the same rule name (and analysis options).
-  void _useRule(DocCommentRule rule) {
-    this.rule = rule;
-    Registry.ruleRegistry.registerLintRule(rule);
-  }
-
-  // ---------------------------------------------------------------------
-  // Existence: private declarations require a doc comment
-  // (check_private, default true). Public existence is delegated to
-  // public_member_api_docs and must stay silent here.
-  // ---------------------------------------------------------------------
+class DocCommentRuleTest extends PqtRuleTest {
+  DocCommentRuleTest() : super('doc_comment', DocCommentRule.new);
 
   void test_private_top_level_function_without_doc_violates() async {
-    final source = '''
+    await assertFires('''
 void _helper() {}
 
 void main() {
   _helper();
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('_helper'), '_helper'.length),
-    ]);
+''', '_helper');
   }
 
   void test_private_top_level_function_with_adjacent_doc_is_clean() async {
@@ -84,15 +56,12 @@ void helper() {}
   }
 
   void test_local_function_without_doc_violates() async {
-    final source = '''
+    await assertFires('''
 void outer() {
   void inner() {}
   inner();
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('inner'), 'inner'.length),
-    ]);
+''', 'inner');
   }
 
   void test_local_function_with_adjacent_doc_is_clean() async {
@@ -122,21 +91,18 @@ void outer() {
   void test_local_function_with_plain_comment_after_doc_violates() async {
     // A plain comment BELOW the doc block breaks adjacency: the doc is
     // no longer the last comment directly above the declaration.
-    final source = '''
+    await assertFires('''
 void outer() {
   /// Runs the step.
   // Wait, reconsidering.
   void inner() {}
   inner();
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('inner'), 'inner'.length),
-    ]);
+''', 'inner');
   }
 
   void test_private_method_without_doc_violates() async {
-    final source = '''
+    await assertFires('''
 class C {
   void _m() {}
 }
@@ -144,8 +110,7 @@ class C {
 void main() {
   C()._m();
 }
-''';
-    await assertDiagnostics(source, [lint(source.indexOf('_m'), '_m'.length)]);
+''', '_m');
   }
 
   void test_private_class_members_without_doc_violates() async {
@@ -203,7 +168,7 @@ void main() {
   }
 
   void test_private_field_without_doc_violates() async {
-    final source = '''
+    await assertFires('''
 class C {
   int _x = 1;
 }
@@ -211,45 +176,37 @@ class C {
 void main() {
   C()._x;
 }
-''';
-    await assertDiagnostics(source, [lint(source.indexOf('_x'), '_x'.length)]);
+''', '_x');
   }
 
   void test_top_level_variable_without_doc_violates() async {
-    final source = '''
+    await assertFires('''
 int _top = 1;
 
 void main() {
   _top;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('_top'), '_top'.length),
-    ]);
+''', '_top');
   }
 
   void test_private_enum_constant_without_doc_violates() async {
-    final source = '''
+    await assertFires('''
 enum E { _a }
 
 void main() {
   E._a;
 }
-''';
-    await assertDiagnostics(source, [lint(source.indexOf('_a'), '_a'.length)]);
+''', '_a');
   }
 
   void test_private_typedef_without_doc_violates() async {
-    final source = '''
+    await assertFires('''
 typedef _Alias = int;
 
 int useIt(_Alias x) {
   return x;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('_Alias'), '_Alias'.length),
-    ]);
+''', '_Alias');
   }
 
   void test_private_formal_parameter_without_doc_violates() async {
@@ -270,7 +227,7 @@ void main() {
   }
 
   void test_parameter_of_private_function_violates() async {
-    final source = '''
+    await assertFires('''
 /// Does things.
 void _f(int x) {
   x;
@@ -279,8 +236,7 @@ void _f(int x) {
 void main() {
   _f(1);
 }
-''';
-    await assertDiagnostics(source, [lint(source.indexOf('x'), 'x'.length)]);
+''', 'x');
   }
 
   void test_parameter_of_public_function_is_clean() async {
@@ -315,7 +271,7 @@ void main() {
   // ---------------------------------------------------------------------
 
   void test_blank_line_between_doc_and_declaration_violates() async {
-    final source = '''
+    await assertFires('''
 /// Doc.
 
 void _helper() {}
@@ -323,14 +279,11 @@ void _helper() {}
 void main() {
   _helper();
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('_helper'), '_helper'.length),
-    ]);
+''', '_helper');
   }
 
   void test_intervening_comment_between_doc_and_declaration_violates() async {
-    final source = '''
+    await assertFires('''
 /// Doc.
 // note
 void _helper() {}
@@ -338,10 +291,7 @@ void _helper() {}
 void main() {
   _helper();
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('_helper'), '_helper'.length),
-    ]);
+''', '_helper');
   }
 
   void test_multi_line_doc_adjacent_is_clean() async {
@@ -385,7 +335,7 @@ void main() {
   }
 
   void test_check_private_false_silences_existence_but_not_adjacency() async {
-    _useRule(DocCommentRule(docConfig(checkPrivate: false)));
+    useRule(DocCommentRule(docConfig(checkPrivate: false)));
     final source = '''
 /// Doc.
 
@@ -402,7 +352,7 @@ void main() {
   }
 
   void test_check_private_false_allows_undocumented_private() async {
-    _useRule(DocCommentRule(docConfig(checkPrivate: false)));
+    useRule(DocCommentRule(docConfig(checkPrivate: false)));
     await assertNoDiagnostics('''
 void _helper() {}
 
@@ -413,7 +363,7 @@ void main() {
   }
 
   void test_disabled_gate_reports_nothing() async {
-    _useRule(DocCommentRule(docConfigDisabled()));
+    use('enabled: false');
     final source = '''
 /// Doc.
 
@@ -456,17 +406,14 @@ void main() {
   test_variable_list_with_private_member_violates_at_first_variable() async {
     // Gap fix: ANY private variable makes the list private API (the doc
     // covers the whole list); the report names the first variable.
-    final source = '''
+    await assertFires('''
 int visible = 1, _hidden = 2;
 
 void main() {
   visible;
   _hidden;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('visible'), 'visible'.length),
-    ]);
+''', 'visible');
   }
 
   void test_annotated_local_function_with_doc_is_clean() async {
@@ -492,7 +439,7 @@ void outer() {
     // Gap fix: an unnamed extension has no public name, so its members
     // are private API even when their names are public. The extension
     // itself is documented to isolate the member as the only target.
-    final source = '''
+    await assertFires('''
 /// Extends int.
 extension on int {
   int doubled() => this * 2;
@@ -501,10 +448,7 @@ extension on int {
 void main() {
   (1).doubled();
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('doubled'), 'doubled'.length),
-    ]);
+''', 'doubled');
   }
 
   void test_ignore_comment_between_doc_and_declaration_is_allowed() async {
@@ -581,7 +525,7 @@ void main() {
   void test_regular_formal_in_private_class_still_fires() async {
     // Over-skip guard: only super formals are exempt; a regular formal
     // of a private class ctor is still private API.
-    final source = '''
+    await assertFires('''
 /// A private class.
 class _Holder {
   /// Creates the holder.
@@ -591,10 +535,7 @@ class _Holder {
 void main() {
   _Holder(1);
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('widget'), 'widget'.length),
-    ]);
+''', 'widget');
   }
 
   void test_field_formal_in_private_class_still_fires() async {

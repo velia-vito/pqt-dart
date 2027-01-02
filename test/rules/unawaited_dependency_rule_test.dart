@@ -1,6 +1,6 @@
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 import 'package:pqt_dart/src/rules/unawaited_dependency_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -9,12 +9,9 @@ void main() {
 }
 
 @reflectiveTest
-class UnawaitedDependencyRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = UnawaitedDependencyRule();
-    super.setUp();
-  }
+class UnawaitedDependencyRuleTest extends PqtRuleTest {
+  UnawaitedDependencyRuleTest()
+    : super('unawaited_dependency', UnawaitedDependencyRule.new);
 
   void test_async_call_in_sync_function_fires() async {
     final source = '''
@@ -42,7 +39,7 @@ void trigger() {
   }
 
   void test_unawaited_async_before_dependent_statement_fires() async {
-    final source = '''
+    await assertFires('''
 class Store {
   Future<void> refresh() async {}
   int read() => 1;
@@ -52,10 +49,7 @@ Future<int> run(Store store) async {
   store.refresh();
   return store.read();
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('store.refresh()'), 'store.refresh()'.length),
-    ]);
+''', 'store.refresh()');
   }
 
   void test_awaited_async_before_dependent_statement_is_clean() async {
@@ -87,7 +81,7 @@ Future<int> run(Store a, Store b) async {
   }
 
   void test_assigned_future_read_before_await_fires() async {
-    final source = '''
+    await assertFires('''
 class Store {
   Future<void> refresh() async {}
   int read() => 1;
@@ -99,10 +93,7 @@ Future<int> run(Store store) async {
   await f;
   return v;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('store.refresh()'), 'store.refresh()'.length),
-    ]);
+''', 'store.refresh()');
   }
 
   void test_assigned_future_awaited_before_read_is_clean() async {
@@ -137,7 +128,7 @@ Future<int> run(Store a, Store b) async {
   }
 
   void test_dependent_access_inside_following_if_fires() async {
-    final source = '''
+    await assertFires('''
 class Store {
   Future<void> refresh() async {}
   int read() => 1;
@@ -150,14 +141,11 @@ Future<int> run(Store store, bool ready) async {
   }
   return 0;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('store.refresh()'), 'store.refresh()'.length),
-    ]);
+''', 'store.refresh()');
   }
 
   void test_sync_closure_inside_async_calling_future_fires() async {
-    final source = '''
+    await assertFires('''
 Future<void> save(int x) async {}
 
 Future<void> run(List<int> items) async {
@@ -165,10 +153,7 @@ Future<void> run(List<int> items) async {
     save(x);
   });
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('save(x)'), 'save(x)'.length),
-    ]);
+''', 'save(x)');
   }
 
   void test_parallel_futures_same_receiver_with_future_wait_are_clean() async {
@@ -260,7 +245,7 @@ Future<void> run(User user) async {
   }
 
   void test_reading_state_beside_a_future_nobody_awaits_fires() async {
-    final source = '''
+    await assertFires('''
 class Server {
   int port = 0;
 
@@ -272,10 +257,7 @@ Future<int> run(Server server) async {
   print(serving);
   return server.port;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('server.serve()'), 'server.serve()'.length),
-    ]);
+''', 'server.serve()');
   }
 
   void test_named_ui_callback_firing_future_is_clean() async {
@@ -309,7 +291,7 @@ Future<int> run(Server server) async {
   }
 
   void test_change_before_awaiting_through_a_continuation_fires() async {
-    final source = '''
+    await assertFires('''
 class Server {
   Future<int> open() async => 0;
 
@@ -321,9 +303,6 @@ Future<int> run(Server server) async {
   server.close();
   return await opening.then((port) => port);
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('server.open()'), 'server.open()'.length),
-    ]);
+''', 'server.open()');
   }
 }
