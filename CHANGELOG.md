@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pqt_sync_in_async` and `pqt_unawaited_dependency` async safety gates
   backed by `lib/src/support/async_analysis.dart` (default limit 0).
 - `pqt_magic_numbers` (default limit 0) and `pqt_ignore_budget` (default
-  limit 0, `pqt_only: true`).
+  limit 3, `pqt_only: true`).
 - Optional `positional_limit` and `named_limit` config overrides on
   `argument_count` and `flag_arguments`.
 - Dart 3.13 `PrimaryConstructorDeclaration` support in `function_gate` and
@@ -116,5 +116,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `example/dirty/lib/dirty.dart` so the integration fixture again verifies
   line-level suppression (10 expected warnings).
 
-[Unreleased]: https://github.com/velia-vito/pqt-dart/compare/v1.0-rc...HEAD
-[1.0.0-rc]: https://github.com/velia-vito/pqt-dart/releases/tag/v1.0-rc
+[Unreleased]: https://github.com/velia-vito/pqt-dart/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc]: https://github.com/velia-vito/pqt-dart/releases/tag/v1.0.0-rc.1
