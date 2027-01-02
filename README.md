@@ -632,7 +632,9 @@ closure counts only when that closure is lexically invoked). Usage is
 resolution-based, so deferred uses inside nested closures count. An empty body
 is accepted when the clause names the one exception it is for (`on NotFound`,
 not `on Exception`, `on Error` or `on Object`) and a comment in it says why
-nothing has to be done.
+nothing has to be done. With such a comment, it may catch everything if the
+`try` awaits a browser's promise (`await promise.toDart`), which is refused with a
+JavaScript value that has no Dart type to name.
 
 Options: `enabled`, `limit`.
 

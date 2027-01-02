@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pqt_call_nesting` adds no level for the pieces of a widget tree.
 - `pqt_class_cohesion` leaves out properties: getters and setters that touch a
   single field and nothing else.
+- `pqt_swallowed_errors` accepts an explained catch of everything around a
+  browser's promise.
 
 ### Fixed
 

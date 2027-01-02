@@ -528,4 +528,70 @@ void f() {
 }
 ''');
   }
+
+  /// The mock SDK knows promises, but not how to turn them into futures.
+  void _addPromises() {
+    newFile('${sdkRoot.path}/lib/js/js_interop.dart', '''
+extension type JSPromise._(Object _) implements Object {}
+
+extension JSPromiseToFuture on JSPromise {
+  external Future<Object?> get toDart;
+}
+''');
+  }
+
+  void test_explained_refusal_of_a_browser_is_clean() async {
+    // A promise is refused with a JavaScript value, which has no Dart type.
+    _addPromises();
+    _useLimit(0);
+    await assertNoDiagnostics('''
+import 'dart:js_interop';
+
+Future<Object?> read(JSPromise Function() ask) async {
+  try {
+    return await ask().toDart;
+  } on Object {
+    // People can forbid it.
+  }
+  return null;
+}
+''');
+  }
+
+  void test_unexplained_refusal_of_a_browser_fires() async {
+    _addPromises();
+    _useLimit(0);
+    final source = '''
+import 'dart:js_interop';
+
+Future<void> read(JSPromise promise) async {
+  try {
+    await promise.toDart;
+  } on Object {}
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('on Object {}'), 'on Object {}'.length),
+    ]);
+  }
+
+  void test_explained_catch_of_everything_else_fires() async {
+    _useLimit(0);
+    final source = '''
+Future<void> read(Future<void> Function() ask) async {
+  try {
+    await ask();
+  } on Object {
+    // It may fail.
+  }
+}
+''';
+    final clause = source.substring(
+      source.indexOf('on Object'),
+      source.lastIndexOf('}', source.lastIndexOf('}') - 1) + 1,
+    );
+    await assertDiagnostics(source, [
+      lint(source.indexOf(clause), clause.length),
+    ]);
+  }
 }
