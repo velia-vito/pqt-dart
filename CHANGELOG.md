@@ -69,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `for` initializers.
 - Citations [3], [7], and [16] in `README.md` / `lib/src/config.dart`, plus
   misplaced `codeLineCount` doc comment in `function_metrics.dart`.
+- `pqt_argument_count` and `pqt_flag_arguments`: a named parameter that an
+  initializer stores in a private field (`: _x = x`) only fills a field too.
 
 ## [1.0.0-rc] - 2026-12-29
 

@@ -392,4 +392,36 @@ class Point(final int x, final int y, final int z);
       lint(source.indexOf('Point'), 'Point'.length),
     ]);
   }
+
+  void test_named_parameters_stored_in_private_fields_do_not_count() async {
+    _useLimit(1);
+    await assertNoDiagnostics('''
+class Panel {
+  Panel({int a = 0, int b = 0, int c = 0}) : _a = a, _b = b, _c = c;
+
+  final int _a;
+  final int _b;
+  final int _c;
+
+  int get sum => _a + _b + _c;
+}
+''');
+  }
+
+  void test_named_parameters_that_are_worked_on_still_count() async {
+    _useLimit(1);
+    final source = '''
+class Panel {
+  Panel({int a = 0, int b = 0}) : _a = a + 1, _b = b * 2;
+
+  final int _a;
+  final int _b;
+
+  int get sum => _a + _b;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('Panel({'), 'Panel'.length),
+    ]);
+  }
 }

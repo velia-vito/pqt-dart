@@ -174,7 +174,8 @@ Total formal-parameter count — required, optional positional and named.
 Getters and setters never report. `@override` members are exempt: an
 override's parameter list is dictated by the base-class signature, so
 gating it would demand an API change the override cannot make alone. Named
-parameters that only fill a field (`this.x`, `super.x`) do not count, and
+parameters that only fill a field (`this.x`, `super.x`, or `: _x = x` for a
+private one) do not count, and
 `copyWith` is exempt: a data type or a widget has one per field, each named
 where it is given. Positional ones count, since their order can be mixed up.
 Every function expression is measured on its own parameters, wherever it appears.

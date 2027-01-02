@@ -357,7 +357,8 @@ void reportFunctionOccurrences(
 }
 
 /// Whether [parameter] is a named parameter that only fills a field
-/// (`this.x`, `super.x`, or a declaring parameter of a primary constructor).
+/// (`this.x`, `super.x`, a declaring parameter of a primary constructor, or
+/// `: _x = x` for a private field).
 ///
 /// A data type or a widget has as many of them as it has fields, and each is
 /// named where it is given, so neither their number nor a `bool` among them
@@ -369,7 +370,27 @@ bool isNamedField(
   if (!parameter.isNamed) return false;
   final element = parameter.declaredFragment?.element;
   return element is FieldFormalParameterElement ||
-      element is SuperFormalParameterElement;
+      element is SuperFormalParameterElement ||
+      _isStoredByInitializer(parameter, element);
+}
+
+/// Whether an initializer of the constructor around [parameter] stores it in a
+/// field as it is.
+bool _isStoredByInitializer(
+  /// The formal parameter to classify.
+  FormalParameter parameter,
+
+  /// Its element.
+  FormalParameterElement? element,
+) {
+  final owner = parameter.thisOrAncestorOfType<ConstructorDeclaration>();
+  if (owner == null || element == null) return false;
+  for (final initializer in owner.initializers) {
+    if (initializer is! ConstructorFieldInitializer) continue;
+    final value = initializer.expression;
+    if (value is SimpleIdentifier && value.element == element) return true;
+  }
+  return false;
 }
 
 /// Whether the parameters of [owner] are dictated from elsewhere: by the
