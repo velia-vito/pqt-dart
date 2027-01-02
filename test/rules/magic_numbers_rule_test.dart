@@ -1,6 +1,6 @@
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 import 'package:pqt_dart/src/rules/magic_numbers_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -9,18 +9,13 @@ void main() {
 }
 
 @reflectiveTest
-class MagicNumbersRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = MagicNumbersRule();
-    super.setUp();
-  }
+class MagicNumbersRuleTest extends PqtRuleTest {
+  MagicNumbersRuleTest() : super('magic_numbers', MagicNumbersRule.new);
 
   void test_magic_number_in_expression_fires() async {
-    final source = '''
+    await assertFires('''
 int scale(int x) => x * 42;
-''';
-    await assertDiagnostics(source, [lint(source.indexOf('42'), '42'.length)]);
+''', '42');
   }
 
   void test_trivial_literals_are_clean() async {
@@ -76,7 +71,7 @@ int f(int x) => x * 42;
   }
 
   void test_magic_number_inside_closure_fires() async {
-    final source = '''
+    await assertFires('''
 void run(void Function() cb) => cb();
 
 int f(int x) {
@@ -85,7 +80,6 @@ int f(int x) {
   });
   return x;
 }
-''';
-    await assertDiagnostics(source, [lint(source.indexOf('42'), '42'.length)]);
+''', '42');
   }
 }

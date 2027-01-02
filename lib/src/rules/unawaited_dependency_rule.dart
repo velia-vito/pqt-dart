@@ -1,24 +1,17 @@
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
+import '../support/ast_tree.dart';
 import '../support/async_analysis.dart';
+import '../support/rule_scaffold.dart';
 import 'function_gate.dart';
 
-/// Reports unawaited `Future`-returning calls that create ordering hazards
-/// (`unawaited_dependency.limit`, default 0 — fire on any occurrence):
-///
-/// * **Async-in-sync:** calling a `Future`-returning function in a
-///   synchronous function without returning, assigning, chaining, or
-///   wrapping in `dart:async`'s `unawaited(...)`.
-/// * **Dependent code after unawaited call:** inside an `async` function,
-///   firing a `Future`-returning call without `await` when subsequent
-///   statements in the same block reference the same receiver, variable,
-///   parameter, or field before the `Future` can return.
-///
-/// Static analysis caveat: aliasing across objects and cross-function
-/// state mutation cannot be proven in general. Intentional fire-and-forget
-/// calls should be wrapped in `unawaited(...)` from `dart:async`.
+/// Reports functions with more futures that nobody waits for than the limit
+/// (`unawaited_dependency`, default 0): every one in synchronous code that is
+/// neither returned, kept nor wrapped in `unawaited(...)`, and in an `async`
+/// function one that later statements get in the way of, see [isDisturbed].
 class UnawaitedDependencyRule extends PqtFunctionRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -31,73 +24,66 @@ class UnawaitedDependencyRule extends PqtFunctionRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
-  /// Creates the rule with an optional injected configuration.
-  UnawaitedDependencyRule([
-    /// Optional project config override; `null` reads `pqt_dart.yaml`.
-    PqtConfig? config,
-  ]) : super(
-         'unawaited_dependency',
-         code,
-         description: 'Unawaited Future calls in sync or dependent code.',
-         config: config,
-         check: _checkUnawaitedDependency,
-       );
-
-  @override
-  bool get measuresEveryExpression => true;
+  /// Creates the rule. Without [config], the settings of the package apply.
+  UnawaitedDependencyRule([PqtConfig? config])
+    : super(
+        'unawaited_dependency',
+        code,
+        description: 'Unawaited Future calls in sync or dependent code.',
+        config: config,
+        check: _checkFutures,
+        measuresClosures: true,
+      );
 }
 
-/// Checks [shape]'s body for async-in-sync and dependent unawaited calls.
-void _checkUnawaitedDependency(
-  /// Active gate state.
-  FunctionGate gate,
+/// Reports the futures in [shape] that nobody waits for. A closure for a named
+/// parameter, such as `onPressed`, is left out: nobody could wait for it.
+void _checkFutures(
+  /// The open gate.
+  Gate gate,
 
-  /// Measured function shape.
+  /// The function to measure.
   FunctionShape shape,
 ) {
-  final body = shape.body;
+  final (:owner, :body, parameters: _, name: _) = shape;
   if (body == null) return;
-  if (_isNamedVoidCallback(shape.owner)) return;
+  if (owner is FunctionExpression && owner.parent is NamedArgument) return;
   final isAsync = isAsyncBody(body);
-  final occurrences = collectNodesInBody(
-    body,
-    shape.owner,
-    (
-      /// Candidate AST node in the function body.
-      AstNode node,
-    ) =>
-        (node is MethodInvocation || node is FunctionExpressionInvocation) &&
-        _isHazard(node as Expression, isAsync: isAsync),
+  reportEach(
+    gate,
+    shape,
+    body.nodesWhere(
+      (node) =>
+          (node is MethodInvocation || node is FunctionExpressionInvocation) &&
+          _isHazard(node as Expression, isAsync: isAsync),
+      isEdge: isFunction,
+    ),
   );
-  reportFunctionOccurrences(gate, shape, occurrences);
 }
 
-/// Whether [owner] is a closure passed directly as a named callback argument
-/// (e.g. Flutter's `onPressed: () { Navigator.push(...); }`).
-bool _isNamedVoidCallback(
-  /// Function-like AST node being checked.
-  AstNode owner,
-) => owner is FunctionExpression && owner.parent is NamedArgument;
-
-/// Whether [expr] is an unawaited async call with an ordering hazard.
+/// Whether [call] returns a future that should have been awaited.
 bool _isHazard(
-  /// Candidate invocation expression.
-  Expression expr, {
+  /// The call to test.
+  Expression call, {
 
-  /// Whether the enclosing function body is async.
+  /// Whether the function around it could await it.
   required bool isAsync,
 }) {
-  if (isFireAndForgetFutureCall(expr)) {
-    if (!isAsync) return true;
-    return hasDependentStatementAfter(expr, followingStatements(expr));
+  if (!isFutureTyped(call)) return false;
+  switch (withParentheses(call).parent) {
+    case final ExpressionStatement statement:
+      return !isAsync || isDisturbed(call, statementsAfter(statement));
+    case VariableDeclaration(
+          :final declaredFragment,
+          parent: VariableDeclarationList(
+            parent: final VariableDeclarationStatement statement,
+          ),
+        )
+        when isAsync:
+      final future = declaredFragment?.element;
+      return future is LocalVariableElement &&
+          isDisturbed(call, statementsAfter(statement), future: future);
+    default:
+      return false;
   }
-  if (!isAsync || !isFutureTypedExpression(expr)) return false;
-  final assigned = assignedFutureVariable(expr);
-  if (assigned == null) return false;
-  final (variable, stmt) = assigned;
-  return hasDependentStatementAfter(
-    expr,
-    statementsAfter(stmt),
-    awaitedVar: variable,
-  );
 }

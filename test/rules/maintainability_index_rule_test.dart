@@ -1,8 +1,6 @@
-import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
-import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/maintainability_index_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -10,76 +8,24 @@ void main() {
   });
 }
 
-/// Builds a config that sets only the maintainability-index limit.
-PqtConfig miConfigWithLimit(int limit) => PqtConfig.parseYaml('''
-gates:
-  maintainability_index:
-    limit: $limit
-''');
-
-/// Builds a config that disables the maintainability-index gate. The
-/// [limit] keeps a firing-capable value so the disabled test is not
-/// vacuous (the rule would report everything at that limit if enabled;
-/// 100 — the maximum legal limit, T8-B3 — fires on EVERY declaration,
-/// since the index is strictly below 100).
-PqtConfig miConfigDisabled(int limit) => PqtConfig.parseYaml('''
-gates:
-  maintainability_index:
-    enabled: false
-    limit: $limit
-''');
-
 @reflectiveTest
-class MaintainabilityIndexRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = MaintainabilityIndexRule();
-    super.setUp();
-  }
-
-  /// Swaps the registered rule instance so a test can run with a custom
-  /// config while keeping the same rule name (and analysis options).
-  void _useRule(MaintainabilityIndexRule rule) {
-    this.rule = rule;
-    Registry.ruleRegistry.registerLintRule(rule);
-  }
-
-  void _useLimit(int limit) =>
-      _useRule(MaintainabilityIndexRule(miConfigWithLimit(limit)));
-
-  // ---------------------------------------------------------------------
-  // Hand-computed boundary pair.
-  //
-  //   int add(int a, int b) {
-  //     return a + b;
-  //   }
-  //
-  // V: N = 16 tokens, n = 5 distinct (the halstead gate's golden:
-  //    operands {int, add, a, b} = 4 distinct + operator {'+'} = 1)
-  //    -> V = 16 * log2(5) ~= 37.1508.
-  // G: the body holds no decisions -> 1.
-  // S: 3 code lines.
-  // MI = (171 - 5.2*ln(37.1508) - 0.23*1 - 16.2*ln(4)) * 100/171
-  //    = (171 - 18.7978 - 0.23 - 22.4579) * 100/171
-  //    ~= 129.5143 * 100/171 ~= 75.7392.
-  // ---------------------------------------------------------------------
+class MaintainabilityIndexRuleTest extends PqtRuleTest {
+  MaintainabilityIndexRuleTest()
+    : super('maintainability_index', MaintainabilityIndexRule.new);
 
   void test_below_limit_violates() async {
     // Classical Halstead: add has N=9, n=5, V ~= 20.90, G=1, S=3 ->
     // MI ~= 77.52 (fires below 78, clean at 77).
-    _useLimit(78);
-    final source = '''
+    useLimit(78);
+    await assertFires('''
 int add(int a, int b) {
   return a + b;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('add'), 'add'.length),
-    ]);
+''', 'add');
   }
 
   void test_at_or_above_limit_is_clean() async {
-    _useLimit(77);
+    useLimit(77);
     await assertNoDiagnostics('''
 int add(int a, int b) {
   return a + b;
@@ -103,7 +49,7 @@ int add(int a, int b) {
   void test_minimal_body_violates_at_limit_85() async {
     // Classical Halstead: V = 3 * log2(3) ~= 4.75, G = 1, S = 1 ->
     // MI ~= 88.56 (fires below 89, clean at 88).
-    _useLimit(89);
+    useLimit(89);
     final source = '''
 void noop() { sink(1); }
 void sink(int x) {}
@@ -115,7 +61,7 @@ void sink(int x) {}
   }
 
   void test_minimal_body_is_clean_at_limit_84() async {
-    _useLimit(88);
+    useLimit(88);
     await assertNoDiagnostics('''
 void noop() { sink(1); }
 void sink(int x) {}
@@ -135,7 +81,7 @@ void sink(int x) {}
   // ---------------------------------------------------------------------
 
   void test_nested_named_functions_measured_independently() async {
-    _useLimit(70);
+    useLimit(70);
     final source = '''
 void outerFn() {
   void innerFn() {
@@ -174,7 +120,7 @@ void sink(int x) {}
   // ---------------------------------------------------------------------
 
   void test_all_declaration_forms_report() async {
-    _useLimit(100);
+    useLimit(100);
     final source = '''
 class Epsilon {
   Epsilon() {
@@ -230,7 +176,7 @@ void sink(int x) {}
   // ---------------------------------------------------------------------
 
   void test_bodyless_forms_measure_header_tokens() async {
-    _useLimit(100);
+    useLimit(100);
     final source = '''
 abstract class Delta {
   void hook(int x);
@@ -258,7 +204,7 @@ void sink(int x) {}
   }
 
   void test_disabled_gate_reports_nothing() async {
-    _useRule(MaintainabilityIndexRule(miConfigDisabled(100)));
+    use('enabled: false, limit: 100');
     final source = '''
 class Epsilon {
   Epsilon() {

@@ -1,8 +1,6 @@
-import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
-import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/statement_count_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -10,42 +8,9 @@ void main() {
   });
 }
 
-/// Builds a config that sets only the statement-count limit.
-PqtConfig statementConfigWithLimit(int limit) => PqtConfig.parseYaml('''
-gates:
-  statement_count:
-    limit: $limit
-''');
-
-/// Builds a config that disables the statement-count gate.
-PqtConfig statementConfigDisabled() => PqtConfig.parseYaml('''
-gates:
-  statement_count:
-    enabled: false
-''');
-
 @reflectiveTest
-class StatementCountRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = StatementCountRule();
-    super.setUp();
-  }
-
-  /// Swaps the registered rule instance so a test can run with a custom
-  /// config while keeping the same rule name (and analysis options).
-  void _useRule(StatementCountRule rule) {
-    this.rule = rule;
-    Registry.ruleRegistry.registerLintRule(rule);
-  }
-
-  void _useLimit(int limit) =>
-      _useRule(StatementCountRule(statementConfigWithLimit(limit)));
-
-  // ---------------------------------------------------------------------
-  // Default limit (40) — boundary pair at exactly limit / limit + 1.
-  // `sink` keeps every fixture statement used (no unused-variable noise).
-  // ---------------------------------------------------------------------
+class StatementCountRuleTest extends PqtRuleTest {
+  StatementCountRuleTest() : super('statement_count', StatementCountRule.new);
 
   void test_forty_statements_are_clean_at_default_limit() async {
     final statements = List.generate(40, (i) => '  sink($i);').join('\n');
@@ -60,21 +25,17 @@ void sink(int x) {}
 
   void test_forty_one_statements_violate_default_limit() async {
     final statements = List.generate(41, (i) => '  sink($i);').join('\n');
-    final source =
-        '''
+    await assertFires('''
 void alpha() {
 $statements
 }
 
 void sink(int x) {}
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('alpha'), 'alpha'.length),
-    ]);
+''', 'alpha');
   }
 
   void test_empty_function_is_clean_at_limit_one() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 void beta() {}
 ''');
@@ -85,10 +46,10 @@ void beta() {}
   // ---------------------------------------------------------------------
 
   void test_if_and_its_body_each_count() async {
-    _useLimit(1);
+    useLimit(1);
     // var + IfStatement + inner ExpressionStatement = 3 -> violation
     // (the brace block itself does not count).
-    final source = '''
+    await assertFires('''
 void gamma() {
   var a = true;
   if (a) {
@@ -97,14 +58,11 @@ void gamma() {
 }
 
 void sink(int x) {}
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('gamma'), 'gamma'.length),
-    ]);
+''', 'gamma');
   }
 
   void test_for_counter_is_not_a_statement() async {
-    _useLimit(1);
+    useLimit(1);
     // Only the ForStatement counts; its variable declaration is part of
     // the loop header, not a statement -> exactly 1, clean at limit 1.
     await assertNoDiagnostics('''
@@ -115,7 +73,7 @@ void delta() {
   }
 
   void test_labeled_statement_counts_its_inner_statement_only() async {
-    _useLimit(2);
+    useLimit(2);
     // WhileStatement + BreakStatement = 2. The LabeledStatement itself is
     // decoration and must NOT add a third statement.
     await assertNoDiagnostics('''
@@ -129,7 +87,7 @@ void epsilon(bool c) {
   }
 
   void test_try_catch_finally_statements() async {
-    _useLimit(3);
+    useLimit(3);
     // TryStatement + sink(0) + sink(1) = 3 (the catch clause itself is
     // not a statement) -> exactly at limit 3, clean.
     await assertNoDiagnostics('''
@@ -146,7 +104,7 @@ void sink(int x) {}
   }
 
   void test_switch_case_statements_count() async {
-    _useLimit(4);
+    useLimit(4);
     // SwitchStatement + sink(0) + return 0 + return 1 = 4 (case keywords
     // and brace blocks are not statements) -> exactly at limit 4, clean.
     await assertNoDiagnostics('''
@@ -165,7 +123,7 @@ void sink(int v) {}
   }
 
   void test_arrow_body_has_no_statements() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 int theta() => 1;
 ''');
@@ -177,9 +135,9 @@ int theta() => 1;
   // ---------------------------------------------------------------------
 
   void test_closure_statements_count_toward_enclosing_function() async {
-    _useLimit(1);
+    useLimit(1);
     // forEach call + the closure's sink call = 2 -> violation.
-    final source = '''
+    await assertFires('''
 void iota() {
   [1].forEach((x) {
     sink(x);
@@ -187,18 +145,15 @@ void iota() {
 }
 
 void sink(int x) {}
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('iota'), 'iota'.length),
-    ]);
+''', 'iota');
   }
 
   void test_nested_named_functions_are_excluded_entirely() async {
-    _useLimit(1);
+    useLimit(1);
     // Outer: only the `inner();` call counts (1) -> clean at limit 1.
     // Inner: 5 sink calls -> violation. The nested declaration itself
     // does not count toward the outer function.
-    final source = '''
+    await assertFires('''
 void kappa() {
   void inner() {
     sink(0);
@@ -211,10 +166,7 @@ void kappa() {
 }
 
 void sink(int x) {}
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('inner'), 'inner'.length),
-    ]);
+''', 'inner');
   }
 
   // ---------------------------------------------------------------------
@@ -222,7 +174,7 @@ void sink(int x) {}
   // ---------------------------------------------------------------------
 
   void test_methods_and_constructors_are_measured() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 class lambda {
   lambda() {
@@ -247,7 +199,7 @@ void sink(int x) {}
   }
 
   void test_disabled_gate_reports_nothing() async {
-    _useRule(StatementCountRule(statementConfigDisabled()));
+    use('enabled: false');
     final source = '''
 void nu() {
   sink(0);
@@ -266,7 +218,7 @@ void sink(int x) {}
   // ---------------------------------------------------------------------
 
   void test_standalone_closure_violates() async {
-    _useLimit(1);
+    useLimit(1);
     final closure = '''() {
   var a = 1;
   var b = 2;
@@ -279,7 +231,7 @@ void sink(int x) {}
   }
 
   void test_closure_inside_named_function_reports_on_declaration_only() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 void host() {
   final f = () {

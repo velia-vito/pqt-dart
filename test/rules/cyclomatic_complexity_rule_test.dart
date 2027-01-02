@@ -1,8 +1,6 @@
-import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
-import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/cyclomatic_complexity_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -10,80 +8,40 @@ void main() {
   });
 }
 
-/// Builds a config that sets only the cyclomatic limit.
-PqtConfig cyclomaticConfigWithLimit(int limit) => PqtConfig.parseYaml('''
-gates:
-  cyclomatic_complexity:
-    limit: $limit
-''');
-
-/// Builds a config that disables the cyclomatic gate.
-PqtConfig cyclomaticConfigDisabled() => PqtConfig.parseYaml('''
-gates:
-  cyclomatic_complexity:
-    enabled: false
-''');
-
 @reflectiveTest
-class CyclomaticComplexityRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = CyclomaticComplexityRule();
-    super.setUp();
-  }
-
-  /// Swaps the registered rule instance so a test can run with a custom
-  /// config while keeping the same rule name (and analysis options).
-  void _useRule(CyclomaticComplexityRule rule) {
-    this.rule = rule;
-    Registry.ruleRegistry.registerLintRule(rule);
-  }
-
-  void _useLimit(int limit) =>
-      _useRule(CyclomaticComplexityRule(cyclomaticConfigWithLimit(limit)));
-
-  // ---------------------------------------------------------------------
-  // Base complexity and default limit (10)
-  //
-  // Complexity = 1 + decisions (McCabe). An empty function scores 1.
-  // ---------------------------------------------------------------------
+class CyclomaticComplexityRuleTest extends PqtRuleTest {
+  CyclomaticComplexityRuleTest()
+    : super('cyclomatic_complexity', CyclomaticComplexityRule.new);
 
   void test_empty_function_is_clean_at_limit_one() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 void alpha() {}
 ''');
   }
 
   void test_single_if_violates_limit_one() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 void beta() {
   var a = true;
   if (a) {}
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('beta'), 'beta'.length),
-    ]);
+''', 'beta');
   }
 
   void test_ten_flat_ifs_violate_default_limit() async {
     final ifs = List.generate(10, (i) => '  if (a) {}').join('\n');
-    final source =
-        '''
+    await assertFires('''
 void gamma() {
   var a = true;
 $ifs
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('gamma'), 'gamma'.length),
-    ]);
+''', 'gamma');
   }
 
   void test_ten_flat_ifs_are_clean_at_limit_eleven() async {
-    _useLimit(11);
+    useLimit(11);
     final ifs = List.generate(10, (i) => '  if (a) {}').join('\n');
     await assertNoDiagnostics('''
 void gamma() {
@@ -99,24 +57,21 @@ $ifs
   // ---------------------------------------------------------------------
 
   void test_else_if_chain_counts_each_if() async {
-    _useLimit(2);
+    useLimit(2);
     // 1 + 2 IfStatements = 3 -> violates limit 2; the plain else adds
     // nothing. The boundary counterpart (limit 3) is clean.
-    final source = '''
+    await assertFires('''
 void delta(int a) {
   if (a == 1) {
   } else if (a == 2) {
   } else {
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('delta'), 'delta'.length),
-    ]);
+''', 'delta');
   }
 
   void test_else_if_chain_is_clean_one_limit_higher() async {
-    _useLimit(3);
+    useLimit(3);
     await assertNoDiagnostics('''
 void delta(int a) {
   if (a == 1) {
@@ -128,7 +83,7 @@ void delta(int a) {
   }
 
   void test_plain_else_adds_nothing() async {
-    _useLimit(2);
+    useLimit(2);
     // 1 + 1 IfStatement = 2 -> exactly at limit 2, clean.
     await assertNoDiagnostics('''
 void epsilon(bool a) {
@@ -140,23 +95,20 @@ void epsilon(bool a) {
   }
 
   void test_loops_count_one_each() async {
-    _useLimit(2);
+    useLimit(2);
     // 1 + for + while = 3 -> violation.
-    final source = '''
+    await assertFires('''
 void zeta(int n) {
   for (var i = 0; i < n; i++) {}
   while (n > 0) {
     n--;
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('zeta'), 'zeta'.length),
-    ]);
+''', 'zeta');
   }
 
   void test_finally_and_catch_only_catch_counts() async {
-    _useLimit(2);
+    useLimit(2);
     // 1 + 1 catch = 2 -> clean at limit 2 (try/finally add nothing).
     await assertNoDiagnostics('''
 void eta() {
@@ -169,26 +121,23 @@ void eta() {
   }
 
   void test_each_catch_clause_counts() async {
-    _useLimit(2);
+    useLimit(2);
     // 1 + 2 catches = 3 -> violation. Wildcard parameters keep the
     // built-in unused_catch_clause checker quiet; the first clause is
     // typed so the catch-all second clause is reachable (no
     // dead_code_catch_following_catch).
-    final source = '''
+    await assertFires('''
 void theta() {
   try {
   } on Exception catch (_) {
   } catch (_) {
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('theta'), 'theta'.length),
-    ]);
+''', 'theta');
   }
 
   void test_switch_cases_count_default_is_free() async {
-    _useLimit(3);
+    useLimit(3);
     // 1 + 2 cases (default free) = 3 -> exactly at limit 3, clean.
     await assertNoDiagnostics('''
 int iota(int x) {
@@ -205,9 +154,9 @@ int iota(int x) {
   }
 
   void test_third_switch_case_violates() async {
-    _useLimit(3);
+    useLimit(3);
     // 1 + 3 cases = 4 -> violation.
-    final source = '''
+    await assertFires('''
 int iota(int x) {
   switch (x) {
     case 1:
@@ -220,16 +169,13 @@ int iota(int x) {
       return 0;
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('iota'), 'iota'.length),
-    ]);
+''', 'iota');
   }
 
   void test_switch_expression_cases_count_wildcard_is_free() async {
-    _useLimit(2);
+    useLimit(2);
     // 1 + 2 expression cases (wildcard default free) = 3 -> violation.
-    final source = '''
+    await assertFires('''
 int lambda(int x) {
   return switch (x) {
     1 => 10,
@@ -237,48 +183,42 @@ int lambda(int x) {
     _ => 0,
   };
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('lambda'), 'lambda'.length),
-    ]);
+''', 'lambda');
   }
 
   void test_ternary_counts() async {
-    _useLimit(1);
+    useLimit(1);
     // 1 + 1 ternary = 2 -> violation.
-    final source = '''
+    await assertFires('''
 int mu(bool a) {
   return a ? 1 : 2;
 }
-''';
-    await assertDiagnostics(source, [lint(source.indexOf('mu'), 'mu'.length)]);
+''', 'mu');
   }
 
   void test_logical_operators_count_per_occurrence() async {
-    _useLimit(2);
+    useLimit(2);
     // Unlike cognitive complexity (run-based), cyclomatic counts EVERY
     // && / || occurrence: 1 + 2 = 3 -> violation.
-    final source = '''
+    await assertFires('''
 bool nu(bool a, bool b, bool c) {
   return a && b && c;
 }
-''';
-    await assertDiagnostics(source, [lint(source.indexOf('nu'), 'nu'.length)]);
+''', 'nu');
   }
 
   void test_null_coalescing_counts() async {
-    _useLimit(1);
+    useLimit(1);
     // 1 + 1 ?? = 2 -> violation.
-    final source = '''
+    await assertFires('''
 int xi(int? a) {
   return a ?? 0;
 }
-''';
-    await assertDiagnostics(source, [lint(source.indexOf('xi'), 'xi'.length)]);
+''', 'xi');
   }
 
   void test_null_coalescing_assignment_does_not_count() async {
-    _useLimit(1);
+    useLimit(1);
     // ??= is an assignment, not a ?? decision: complexity stays 1.
     await assertNoDiagnostics('''
 void omicron(int? a) {
@@ -293,23 +233,22 @@ void omicron(int? a) {
   // ---------------------------------------------------------------------
 
   void test_closure_bodies_count_toward_enclosing_function() async {
-    _useLimit(1);
+    useLimit(1);
     // 1 + 1 if (inside the closure) = 2 -> violation.
-    final source = '''
+    await assertFires('''
 void pi(bool a) {
   [true].forEach((x) {
     if (x && a) {}
   });
 }
-''';
-    await assertDiagnostics(source, [lint(source.indexOf('pi'), 'pi'.length)]);
+''', 'pi');
   }
 
   void test_nested_named_functions_are_measured_independently() async {
-    _useLimit(2);
+    useLimit(2);
     // Outer: 1 + 1 if = 2 -> clean at limit 2. Inner: 1 + 2 ifs = 3 ->
     // violation. Only the inner function reports.
-    final source = '''
+    await assertFires('''
 void rho() {
   var a = true;
   if (a) {}
@@ -319,10 +258,7 @@ void rho() {
   }
   inner();
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('inner'), 'inner'.length),
-    ]);
+''', 'inner');
   }
 
   // ---------------------------------------------------------------------
@@ -330,7 +266,7 @@ void rho() {
   // ---------------------------------------------------------------------
 
   void test_methods_and_constructors_are_measured() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 class sigma {
   sigma() {
@@ -353,7 +289,7 @@ class sigma {
   }
 
   void test_disabled_gate_reports_nothing() async {
-    _useRule(CyclomaticComplexityRule(cyclomaticConfigDisabled()));
+    use('enabled: false');
     final source = '''
 void upsilon() {
   var a = true;
@@ -370,7 +306,7 @@ void upsilon() {
   // ---------------------------------------------------------------------
 
   void test_standalone_closure_violates() async {
-    _useLimit(1);
+    useLimit(1);
     final closure = '''(bool c) {
   if (c) {}
   if (c) {}
@@ -383,7 +319,7 @@ void upsilon() {
   }
 
   void test_closure_inside_named_function_reports_on_declaration_only() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 void host() {
   final f = (bool c) {
@@ -407,7 +343,7 @@ void host() {
   // ---------------------------------------------------------------------
 
   void test_labeled_break_in_for_counts_plus_one() async {
-    _useLimit(3);
+    useLimit(3);
     final source = '''
 void kappa() {
   loop:
@@ -427,7 +363,7 @@ void kappa() {
   }
 
   void test_labeled_continue_in_while_counts_plus_one() async {
-    _useLimit(2);
+    useLimit(2);
     final source = '''
 void chi() {
   var flag = true;
@@ -444,7 +380,7 @@ void chi() {
   }
 
   void test_unlabeled_break_continue_count_nothing() async {
-    _useLimit(3);
+    useLimit(3);
     await assertNoDiagnostics('''
 void psi() {
   for (var i = 0; i < 1; i++) {
@@ -464,7 +400,7 @@ void psi() {
   // is one decision, and each guard one more.
 
   void test_switch_over_an_enum_is_one_decision() async {
-    _useLimit(2);
+    useLimit(2);
     await assertNoDiagnostics('''
 enum Kind { a, b, c }
 
@@ -488,7 +424,7 @@ void g(Kind kind) {
   }
 
   void test_switch_over_a_sealed_type_is_one_decision() async {
-    _useLimit(2);
+    useLimit(2);
     await assertNoDiagnostics('''
 sealed class Node {}
 
@@ -504,9 +440,9 @@ int size(Node node) => switch (node) {
   }
 
   void test_guards_and_arms_with_decisions_still_count() async {
-    _useLimit(3);
+    useLimit(3);
     // 1, the switch, the guard and the ternary.
-    final source = '''
+    await assertFires('''
 enum Kind { a, b, c }
 
 int rank(Kind kind, int x) => switch (kind) {
@@ -515,28 +451,22 @@ int rank(Kind kind, int x) => switch (kind) {
   Kind.b => 4,
   Kind.c => 5,
 };
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('rank'), 'rank'.length),
-    ]);
+''', 'rank');
   }
 
   void test_switch_over_an_open_type_counts_each_arm() async {
-    _useLimit(2);
-    final source = '''
+    useLimit(2);
+    await assertFires('''
 int rank(String name) => switch (name) {
   'a' => 1,
   'b' => 2,
   _ => 3,
 };
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('rank'), 'rank'.length),
-    ]);
+''', 'rank');
   }
 
   void test_if_element_counts_plus_one() async {
-    _useLimit(2);
+    useLimit(2);
     // 1 + 1 if-element = 2 -> exactly at limit 2, clean.
     await assertNoDiagnostics('''
 List<int> omega(List<int> xs) => [
@@ -547,7 +477,7 @@ List<int> omega(List<int> xs) => [
   }
 
   void test_for_element_counts_plus_one() async {
-    _useLimit(2);
+    useLimit(2);
     // 1 + 1 for-element = 2 -> clean at limit 2.
     await assertNoDiagnostics('''
 List<int> omega(List<int> xs) => [
@@ -557,15 +487,12 @@ List<int> omega(List<int> xs) => [
   }
 
   void test_if_and_for_elements_count_together() async {
-    _useLimit(2);
+    useLimit(2);
     // 1 + for-element + if-element body = 3 > 2 -> violation.
-    final source = '''
+    await assertFires('''
 List<int> omega(List<int> xs) => [
       for (final x in xs) if (x > 0) x,
     ];
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('omega'), 'omega'.length),
-    ]);
+''', 'omega');
   }
 }

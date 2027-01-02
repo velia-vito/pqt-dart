@@ -1,8 +1,6 @@
-import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
-import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/coupling_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -11,44 +9,12 @@ void main() {
   });
 }
 
-/// Builds a config that sets only the coupling limit.
-PqtConfig couplingConfigWithLimit(int limit) => PqtConfig.parseYaml('''
-gates:
-  coupling:
-    limit: $limit
-''');
-
-/// Builds a config that disables the coupling gate.
-PqtConfig couplingConfigDisabled() => PqtConfig.parseYaml('''
-gates:
-  coupling:
-    enabled: false
-''');
-
 @reflectiveTest
-class CouplingRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = CouplingRule();
-    super.setUp();
-  }
-
-  /// Swaps the registered rule instance so a test can run with a custom
-  /// config while keeping the same rule name (and analysis options).
-  void _useRule(CouplingRule rule) {
-    this.rule = rule;
-    Registry.ruleRegistry.registerLintRule(rule);
-  }
-
-  void _useLimit(int limit) =>
-      _useRule(CouplingRule(couplingConfigWithLimit(limit)));
-
-  // ---------------------------------------------------------------------
-  // Boundary pair at the configured limit.
-  // ---------------------------------------------------------------------
+class CouplingRuleTest extends PqtRuleTest {
+  CouplingRuleTest() : super('coupling', CouplingRule.new);
 
   void test_exactly_limit_distinct_types_are_clean() async {
-    _useLimit(3);
+    useLimit(3);
     await assertNoDiagnostics('''
 class A {}
 
@@ -65,8 +31,8 @@ class Subject {
   }
 
   void test_limit_plus_one_violates() async {
-    _useLimit(3);
-    final source = '''
+    useLimit(3);
+    await assertFires('''
 class A {}
 
 class B {}
@@ -81,10 +47,7 @@ class Subject {
   C? c;
   D? d;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Subject'), 'Subject'.length),
-    ]);
+''', 'Subject');
   }
 
   void test_default_limit_10_types_are_clean() async {
@@ -102,17 +65,13 @@ $fields
   void test_default_limit_11_types_violate() async {
     final classes = List.generate(11, (i) => 'class T$i {}').join('\n\n');
     final fields = List.generate(11, (i) => '  T$i? f$i;').join('\n');
-    final source =
-        '''
+    await assertFires('''
 $classes
 
 class Subject {
 $fields
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Subject'), 'Subject'.length),
-    ]);
+''', 'Subject');
   }
 
   // ---------------------------------------------------------------------
@@ -120,7 +79,7 @@ $fields
   // ---------------------------------------------------------------------
 
   void test_repeated_references_count_once() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Only {}
 
@@ -135,7 +94,7 @@ class Subject {
   }
 
   void test_self_references_do_not_count() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Self {
   Self? next;
@@ -148,7 +107,7 @@ class Self {
   void test_all_reference_surfaces_count() async {
     // extends, with, implements, field type, parameter type, return
     // type, `is` operand and instance creation — all resolved.
-    _useLimit(4);
+    useLimit(4);
     await assertNoDiagnostics('''
 class Sup {}
 
@@ -177,7 +136,7 @@ class Subject extends Sup with Mix implements Ifc {
   // (One assert per test — the framework caches per-file results.)
 
   void test_core_types_are_excluded() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Only {}
 
@@ -192,7 +151,7 @@ class Subject {
   }
 
   void test_core_types_only_references_are_clean() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Subject {
   int? a;
@@ -207,7 +166,7 @@ class Subject {
   // is not harder to change because it has a Timer.
 
   void test_types_reexported_by_core_are_excluded() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Only {}
 
@@ -222,7 +181,7 @@ class Subject {
   }
 
   void test_other_sdk_types_are_excluded() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 import 'dart:async';
 import 'dart:io';
@@ -242,8 +201,8 @@ class Subject {
   }
 
   void test_own_types_still_count_beside_sdk_types() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 import 'dart:async';
 
 class One {}
@@ -257,17 +216,14 @@ class Subject {
 
   Timer? c;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Subject'), 'Subject'.length),
-    ]);
+''', 'Subject');
   }
 
   // A sealed type and its cases count as one: Dart asks for every case
   // wherever the type is taken apart.
 
   void test_sealed_type_counts_once_with_its_cases() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 sealed class Node {}
 
@@ -290,8 +246,8 @@ class Subject {
   }
 
   void test_subtypes_of_an_open_type_count_each() async {
-    _useLimit(2);
-    final source = '''
+    useLimit(2);
+    await assertFires('''
 abstract class Node {}
 
 class Leaf extends Node {}
@@ -301,14 +257,11 @@ class Branch extends Node {}
 class Subject {
   bool isLeaf(Node node) => node is Leaf || node is! Branch;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Subject'), 'Subject'.length),
-    ]);
+''', 'Subject');
   }
 
   void test_generic_type_parameters_do_not_count() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Subject<T> {
   T? value;
@@ -319,8 +272,8 @@ class Subject<T> {
   }
 
   void test_nested_function_references_count_toward_enclosing_class() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 class T1 {}
 
 class T2 {}
@@ -333,10 +286,7 @@ class Subject {
     b();
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Subject'), 'Subject'.length),
-    ]);
+''', 'Subject');
   }
 
   // ---------------------------------------------------------------------
@@ -344,7 +294,7 @@ class Subject {
   // ---------------------------------------------------------------------
 
   void test_enum_declaration_is_measured() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 class T1 {}
 
@@ -362,7 +312,7 @@ enum E {
   }
 
   void test_mixin_declaration_is_measured() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 class T1 {}
 
@@ -381,7 +331,7 @@ mixin M {
     // The `on` clause type counts like any other type reference; `int`
     // is dart:core and no longer counts (T8 B2), so this extension
     // couples to T1 and T2.
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 class T1 {}
 
@@ -404,8 +354,8 @@ extension X on int {
   // instance fields, so the members are methods.
 
   void test_extension_type_declaration_is_measured() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 class T1 {}
 
 class T2 {}
@@ -415,10 +365,7 @@ extension type Wrapper(int id) {
 
   T2? f2() => null;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Wrapper'), 'Wrapper'.length),
-    ]);
+''', 'Wrapper');
   }
 
   // Dot shorthands (stable since Dart 3.10): `.create()` resolves to
@@ -428,8 +375,8 @@ extension type Wrapper(int id) {
   // Alpha and Beta -> 2 references -> fires at limit 1.
 
   void test_dot_shorthand_invocations_count_their_owner() async {
-    _useLimit(1);
-    final source = '''
+    useLimit(1);
+    await assertFires('''
 class Alpha {
   Alpha.create();
 }
@@ -443,10 +390,7 @@ class Subject {
 
   Beta b() => .make();
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Subject'), 'Subject'.length),
-    ]);
+''', 'Subject');
   }
 
   // Shorthand references to the declaration's OWN element never count
@@ -455,7 +399,7 @@ class Subject {
   // targets are a constructor and a static method.
 
   void test_dot_shorthand_self_reference_does_not_count() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Self {
   Self.create();
@@ -475,7 +419,7 @@ class Self {
   // (Shorthand resolves static members and constructors only.)
 
   void test_dot_shorthand_into_a_core_type_does_not_count() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 class Subject {
   int? n() => .tryParse('1');
@@ -484,7 +428,7 @@ class Subject {
   }
 
   void test_disabled_gate_reports_nothing() async {
-    _useRule(CouplingRule(couplingConfigDisabled()));
+    use('enabled: false');
     await assertNoDiagnostics('''
 class T1 {}
 
@@ -501,14 +445,16 @@ class Subject {
 
 /// Widgets, with Flutter available.
 @reflectiveTest
-class CouplingRuleFlutterTest extends AnalysisRuleTest {
+class CouplingRuleFlutterTest extends PqtRuleTest {
+  CouplingRuleFlutterTest() : super('coupling', CouplingRule.new);
+
   @override
   bool get addFlutterPackageDep => true;
 
   @override
   void setUp() {
-    rule = CouplingRule(couplingConfigWithLimit(1));
     super.setUp();
+    useLimit(1);
   }
 
   void test_flutter_types_do_not_count() async {
@@ -530,7 +476,7 @@ class Panel extends StatelessWidget {
   }
 
   void test_own_types_still_count_in_a_widget() async {
-    final source = '''
+    await assertFires('''
 import 'package:flutter/widgets.dart';
 
 class Model {}
@@ -547,9 +493,6 @@ class Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text('a');
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('Panel'), 'Panel'.length),
-    ]);
+''', 'Panel');
   }
 }

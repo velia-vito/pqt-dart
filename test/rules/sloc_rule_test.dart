@@ -1,9 +1,7 @@
 import 'package:analyzer/error/error.dart';
-import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
-import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/sloc_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -11,43 +9,12 @@ void main() {
   });
 }
 
-/// Builds a config that sets only the SLOC limit.
-PqtConfig slocConfigWithLimit(int limit) => PqtConfig.parseYaml('''
-gates:
-  sloc:
-    limit: $limit
-''');
-
-/// Builds a config that disables the SLOC gate.
-PqtConfig slocConfigDisabled() => PqtConfig.parseYaml('''
-gates:
-  sloc:
-    enabled: false
-''');
-
 @reflectiveTest
-class SlocRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = SlocRule();
-    super.setUp();
-  }
-
-  /// Swaps the registered rule instance so a test can run with a custom
-  /// config while keeping the same rule name (and analysis options).
-  void _useRule(SlocRule rule) {
-    this.rule = rule;
-    Registry.ruleRegistry.registerLintRule(rule);
-  }
-
-  void _useLimit(int limit) => _useRule(SlocRule(slocConfigWithLimit(limit)));
-
-  // ---------------------------------------------------------------------
-  // Boundary pair at the configured limit.
-  // ---------------------------------------------------------------------
+class SlocRuleTest extends PqtRuleTest {
+  SlocRuleTest() : super('sloc', SlocRule.new);
 
   void test_exactly_limit_code_lines_are_clean() async {
-    _useLimit(3);
+    useLimit(3);
     await assertNoDiagnostics('''
 void a() {}
 void b() {}
@@ -56,7 +23,7 @@ void c() {}
   }
 
   void test_one_more_code_line_violates() async {
-    _useLimit(3);
+    useLimit(3);
     final source = '''
 void a() {}
 void b() {}
@@ -85,10 +52,9 @@ void d() {}
   // ---------------------------------------------------------------------
 
   void test_blank_lines_do_not_count() async {
-    _useLimit(3);
+    useLimit(3);
     await assertNoDiagnostics('''
 void a() {}
-
 
 void b() {}
 
@@ -97,7 +63,7 @@ void c() {}
   }
 
   void test_comment_only_lines_do_not_count() async {
-    _useLimit(3);
+    useLimit(3);
     await assertNoDiagnostics('''
 // line comment
 void a() {}
@@ -108,7 +74,7 @@ void b() {}
   }
 
   void test_trailing_comments_do_not_add_lines() async {
-    _useLimit(2);
+    useLimit(2);
     await assertNoDiagnostics('''
 void a() {} // trailing line comment
 void b() {} /* trailing block comment */
@@ -119,7 +85,7 @@ void b() {} /* trailing block comment */
     // `//` and `///` INSIDE a (raw) string are string content, not
     // comments: the string token spans those lines and they count.
     // (One assert per test — the framework caches per-file results.)
-    _useLimit(4);
+    useLimit(4);
     await assertNoDiagnostics("""
 String get r => r'''
 // inside string
@@ -129,7 +95,7 @@ String get r => r'''
   }
 
   void test_raw_string_lines_violate_one_over() async {
-    _useLimit(3);
+    useLimit(3);
     final source = """
 String get r => r'''
 // inside string
@@ -142,7 +108,7 @@ String get r => r'''
   }
 
   void test_multiline_string_span_counts_each_line() async {
-    _useLimit(2);
+    useLimit(2);
     // One token spanning 3 lines counts as 3 lines of code. (Single-
     // quoted strings cannot span lines in Dart; use triple quotes.)
     final source = """
@@ -156,7 +122,7 @@ c''';
   }
 
   void test_comments_only_file_is_clean() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 // nothing but comments
 /* here */
@@ -164,7 +130,7 @@ c''';
   }
 
   void test_disabled_gate_reports_nothing() async {
-    _useRule(SlocRule(slocConfigDisabled()));
+    use('enabled: false');
     final lines = List.generate(50, (i) => 'void f$i() {}').join('\n');
     await assertNoDiagnostics('$lines\n');
   }
@@ -181,7 +147,7 @@ c''';
     // The parse error is expected; the sloc count must stay at the two
     // true code lines (message-pinned) and the diagnostic must anchor
     // at the first code token.
-    _useLimit(1);
+    useLimit(1);
     final source = 'part of;\nvoid b() {}\n';
     await assertDiagnostics(source, [
       error(errorCodeByUniqueName('expected_string_literal')!, 7, 1),

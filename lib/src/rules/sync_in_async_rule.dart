@@ -1,13 +1,16 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
+import '../support/ast_tree.dart';
 import '../support/async_analysis.dart';
+import '../support/rule_scaffold.dart';
 import 'function_gate.dart';
 
-/// Reports synchronous blocking `dart:io` calls (`*Sync` methods and
-/// `sleep`) executed inside `async` or `async*` function bodies
-/// (`sync_in_async.limit`, default 0 — fire on any occurrence). Test files are
-/// not measured.
+/// Reports `async` functions with more blocking `dart:io` calls than the limit
+/// (`sync_in_async`, default 0): `sleep`, and everything that ends with `Sync`
+/// except for quick questions about a file, for which `avoid_slow_async_io`
+/// recommends the blocking call. Tests are not measured.
 class SyncInAsyncRule extends PqtFunctionRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -20,37 +23,53 @@ class SyncInAsyncRule extends PqtFunctionRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
-  /// Creates the rule with an optional injected configuration.
-  SyncInAsyncRule([
-    /// Optional project config override; `null` reads `pqt_dart.yaml`.
-    PqtConfig? config,
-  ]) : super(
-         'sync_in_async',
-         code,
-         description: 'Blocking sync dart:io calls inside async functions.',
-         config: config,
-         check: _checkSyncInAsync,
-       );
-
-  @override
-  bool get measuresEveryExpression => true;
-
-  /// Tests are left out: nothing else waits for the event loop, and
-  /// inside of `testWidgets` asynchronous files never finish.
-  @override
-  bool get skipsTests => true;
+  /// Creates the rule. Without [config], the settings of the package apply.
+  SyncInAsyncRule([PqtConfig? config])
+    : super(
+        'sync_in_async',
+        code,
+        description: 'Blocking sync dart:io calls inside async functions.',
+        config: config,
+        check: _checkCalls,
+        measuresClosures: true,
+        skipsTests: true,
+      );
 }
 
-/// Finds blocking sync `dart:io` calls inside an async function body.
-void _checkSyncInAsync(
-  /// Active gate state.
-  FunctionGate gate,
+/// Reports the blocking calls in [shape] if it is `async`.
+void _checkCalls(
+  /// The open gate.
+  Gate gate,
 
-  /// Measured function shape.
+  /// The function to measure.
   FunctionShape shape,
 ) {
   final body = shape.body;
   if (!isAsyncBody(body)) return;
-  final occurrences = collectNodesInBody(body!, shape.owner, isSyncIoCall);
-  reportFunctionOccurrences(gate, shape, occurrences);
+  reportEach(gate, shape, body!.nodesWhere(_isBlocking, isEdge: isFunction));
+}
+
+/// Calls that are quicker than their asynchronous counterparts.
+const Set<String> _quickCalls = <String>{
+  'existsSync',
+  'statSync',
+  'typeSync',
+  'isDirectorySync',
+  'isFileSync',
+  'isLinkSync',
+  'lastModifiedSync',
+  'lastAccessedSync',
+  'lengthSync',
+};
+
+/// Whether [node] is a call that blocks until the system has answered.
+bool _isBlocking(
+  /// The node to test.
+  AstNode node,
+) {
+  final element = node is MethodInvocation ? node.methodName.element : null;
+  final name = element?.name;
+  return name != null &&
+      element?.library?.uri.toString() == 'dart:io' &&
+      (name == 'sleep' || name.endsWith('Sync') && !_quickCalls.contains(name));
 }

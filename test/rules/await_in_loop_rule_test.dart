@@ -1,8 +1,6 @@
-import 'package:analyzer/src/lint/registry.dart'; // ignore: implementation_imports
-import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
-import 'package:pqt_dart/src/config.dart';
 import 'package:pqt_dart/src/rules/await_in_loop_rule.dart';
-import 'package:test_reflective_loader/test_reflective_loader.dart';
+
+import '../rule_test_base.dart';
 
 void main() {
   defineReflectiveSuite(() {
@@ -10,70 +8,12 @@ void main() {
   });
 }
 
-/// Builds a config that sets only the await-in-loop limit.
-PqtConfig awaitConfigWithLimit(int limit) => PqtConfig.parseYaml('''
-gates:
-  await_in_loop:
-    limit: $limit
-''');
-
-/// Builds a config that disables the await-in-loop gate. The [limit] keeps
-/// a firing-capable value so the disabled test is not vacuous (the rule
-/// would report everything at that limit if enabled).
-PqtConfig awaitConfigDisabled(int limit) => PqtConfig.parseYaml('''
-gates:
-  await_in_loop:
-    enabled: false
-    limit: $limit
-''');
-
 @reflectiveTest
-class AwaitInLoopRuleTest extends AnalysisRuleTest {
-  @override
-  void setUp() {
-    rule = AwaitInLoopRule();
-    super.setUp();
-  }
-
-  /// Swaps the registered rule instance so a test can run with a custom
-  /// config while keeping the same rule name (and analysis options).
-  void _useRule(AwaitInLoopRule rule) {
-    this.rule = rule;
-    Registry.ruleRegistry.registerLintRule(rule);
-  }
-
-  void _useLimit(int limit) =>
-      _useRule(AwaitInLoopRule(awaitConfigWithLimit(limit)));
-
-  // ---------------------------------------------------------------------
-  // Counts `await` expressions that execute INSIDE a loop: an await counts
-  // when its ancestor chain from the loop up to the measured function hits
-  // the loop before any function boundary (probe-verified ancestor shapes).
-  // Loops are for/for-in/while/do-while statements AND collection-for
-  // (ForElement). A nested closure or local function is a boundary: its
-  // awaits run when IT runs, not per iteration of the enclosing loop.
-  // A `for await` loop has NO AwaitExpression node for its implicit await —
-  // the await is the loop node's `awaitKeyword` TOKEN — so the LOOP NODE
-  // itself carries the occurrence: it counts when an OUTER loop encloses
-  // it (its implicit await runs per outer iteration), and a top-level
-  // `for await` — statement or collection-element form — is CLEAN (no
-  // loop ancestor). Local functions are declarations and measure on their
-  // own; closures nested inside named declarations fold away (their awaits
-  // are neither attributed outward nor measured separately). Awaits in a
-  // local function's loop belong to that function, never to the enclosing
-  // one (no double counting). Scope = the function family; constructors
-  // can never fire (a constructor body cannot be async; any await inside
-  // one sits behind a closure boundary). Fires when the count EXCEEDS the
-  // limit (`await_in_loop`, default 0 — fire on any occurrence).
-  // Reporting is PER OCCURRENCE (T8-B1 anchor fix): when a scope fires,
-  // EVERY in-loop occurrence carries its own lint anchored at the
-  // occurrence itself — the `await ...` expression, or the whole
-  // `await for ... { ... }` statement for a `for await` header — each
-  // naming the scope and its total count.
-  // ---------------------------------------------------------------------
+class AwaitInLoopRuleTest extends PqtRuleTest {
+  AwaitInLoopRuleTest() : super('await_in_loop', AwaitInLoopRule.new);
 
   void test_await_in_for_in_loop_fires_at_limit_0() async {
-    _useLimit(0);
+    useLimit(0);
     final source = '''
 import 'dart:async';
 
@@ -94,7 +34,7 @@ Future<void> f() async {
   }
 
   void test_awaits_outside_loops_are_clean() async {
-    _useLimit(0);
+    useLimit(0);
     await assertNoDiagnostics('''
 import 'dart:async';
 
@@ -110,7 +50,7 @@ Future<void> f() async {
   // Count semantics + boundary pair at limit 1.
 
   void test_one_await_in_loop_is_clean_at_limit_1() async {
-    _useLimit(1);
+    useLimit(1);
     await assertNoDiagnostics('''
 import 'dart:async';
 
@@ -127,7 +67,7 @@ Future<void> f() async {
   }
 
   void test_two_awaits_in_one_loop_fire_at_limit_1() async {
-    _useLimit(1);
+    useLimit(1);
     final source = '''
 import 'dart:async';
 
@@ -163,7 +103,7 @@ Future<void> f() async {
   // All loop kinds count (probe-verified loop node types).
 
   void test_await_in_while_loop_is_clean() async {
-    _useLimit(0);
+    useLimit(0);
     // Whether there is a next step is only known after this one.
     await assertNoDiagnostics('''
 import 'dart:async';
@@ -181,7 +121,7 @@ Future<void> f() async {
   }
 
   void test_await_in_do_while_loop_is_clean() async {
-    _useLimit(0);
+    useLimit(0);
     // Whether there is a next step is only known after this one.
     await assertNoDiagnostics('''
 import 'dart:async';
@@ -199,7 +139,7 @@ Future<void> f() async {
   }
 
   void test_await_in_collection_for_fires() async {
-    _useLimit(0);
+    useLimit(0);
     final source = '''
 import 'dart:async';
 
@@ -226,7 +166,7 @@ Future<void> f() async {
   // `await for ... { ... }` statement span.
 
   void test_for_await_inside_loop_fires_at_statement_span() async {
-    _useLimit(0);
+    useLimit(0);
     final source = '''
 import 'dart:async';
 
@@ -255,7 +195,7 @@ Future<void> f() async {
   }
 
   void test_top_level_for_await_statement_is_clean() async {
-    _useLimit(0);
+    useLimit(0);
     await assertNoDiagnostics('''
 import 'dart:async';
 
@@ -272,7 +212,7 @@ Future<void> f() async {
   }
 
   void test_top_level_for_await_element_is_clean() async {
-    _useLimit(0);
+    useLimit(0);
     await assertNoDiagnostics('''
 import 'dart:async';
 
@@ -292,7 +232,7 @@ Future<void> f() async {
   // to the enclosing function.
 
   void test_await_inside_closure_is_not_attributed() async {
-    _useLimit(0);
+    useLimit(0);
     await assertNoDiagnostics('''
 import 'dart:async';
 
@@ -315,7 +255,7 @@ Future<void> f() async {
   // A standalone closure measures on its own (family precedent).
 
   void test_standalone_closure_measured_on_its_own() async {
-    _useLimit(0);
+    useLimit(0);
     final source = '''
 import 'dart:async';
 
@@ -352,8 +292,9 @@ final handler = () async {
   // (its walk skips the local function's subtree — no double counting).
 
   void test_local_function_measured_on_its_own() async {
-    _useLimit(0);
-    final source = '''
+    useLimit(0);
+    await assertFires(
+      '''
 import 'dart:async';
 
 final xs = [1];
@@ -368,21 +309,18 @@ Future<void> f() async {
   }
   await inner();
 }
-''';
-    await assertDiagnostics(source, [
-      lint(
-        source.indexOf('await g(i)'),
-        'await g(i)'.length,
-        messageContainsAll: ['inner has 1 awaits inside loops'],
-      ),
-    ]);
+''',
+      'await g(i)',
+      says: ['inner has 1 awaits inside loops'],
+    );
   }
 
   // Methods measure on their own; the lint names the method.
 
   void test_method_with_await_in_loop_fires() async {
-    _useLimit(0);
-    final source = '''
+    useLimit(0);
+    await assertFires(
+      '''
 import 'dart:async';
 
 final xs = [1];
@@ -396,21 +334,17 @@ class K {
     }
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(
-        source.indexOf('await g(i)'),
-        'await g(i)'.length,
-        messageContainsAll: ['m has 1 awaits inside loops'],
-      ),
-    ]);
+''',
+      'await g(i)',
+      says: ['m has 1 awaits inside loops'],
+    );
   }
 
   // Constructors can never fire: a constructor body cannot be async, and
   // any await inside one sits behind a closure boundary.
 
   void test_constructor_with_loop_is_quiet() async {
-    _useLimit(0);
+    useLimit(0);
     await assertNoDiagnostics('''
 import 'dart:async';
 
@@ -462,7 +396,7 @@ Future<void> until(Store store, int most) async {
   }
 
   void test_break_of_an_inner_switch_does_not_leave_the_loop() async {
-    final source = '''
+    await assertFires('''
 final xs = [1];
 
 class Store {
@@ -481,10 +415,7 @@ Future<void> f(Store store) async {
     }
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('await store.read(x)'), 'await store.read(x)'.length),
-    ]);
+''', 'await store.read(x)');
   }
 
   void test_generator_is_clean() async {
@@ -548,7 +479,7 @@ Future<List<int>> f(Store store) async {
 
   void test_collecting_independent_results_fires() async {
     // The list is only filled: Future.wait returns the same one.
-    final source = '''
+    await assertFires('''
 final xs = [1];
 
 class Store {
@@ -564,14 +495,11 @@ Future<List<int>> f(Store store) async {
   }
   return out;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('await store.read(x)'), 'await store.read(x)'.length),
-    ]);
+''', 'await store.read(x)');
   }
 
   void test_summing_independent_results_fires() async {
-    final source = '''
+    await assertFires('''
 final xs = [1];
 
 class Store {
@@ -587,10 +515,7 @@ Future<int> f(Store store) async {
   }
   return sum;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('await store.read(x)'), 'await store.read(x)'.length),
-    ]);
+''', 'await store.read(x)');
   }
 
   void test_effects_on_a_shared_object_are_clean() async {
@@ -622,7 +547,7 @@ class Desk {
   }
 
   void test_effects_on_an_object_of_the_step_fire() async {
-    final source = '''
+    await assertFires('''
 final xs = [1];
 
 class Store {
@@ -636,17 +561,11 @@ Future<void> f(List<Store> stores) async {
     await store.write(1);
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(
-        source.indexOf('await store.write(1)'),
-        'await store.write(1)'.length,
-      ),
-    ]);
+''', 'await store.write(1)');
   }
 
   void test_change_of_an_object_of_the_step_does_not_tie_steps() async {
-    final source = '''
+    await assertFires('''
 class Item {
   int size = 0;
 }
@@ -658,13 +577,7 @@ Future<void> f(List<Item> items) async {
     item.size = await read(item.size);
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(
-        source.indexOf('await read(item.size)'),
-        'await read(item.size)'.length,
-      ),
-    ]);
+''', 'await read(item.size)');
   }
 
   void test_pause_between_steps_is_clean() async {
@@ -737,7 +650,7 @@ Future<void> f(Store store) async {
   }
 
   void test_disabled_gate_is_quiet() async {
-    _useRule(AwaitInLoopRule(awaitConfigDisabled(0)));
+    use('enabled: false, limit: 0');
     await assertNoDiagnostics('''
 import 'dart:async';
 
@@ -754,7 +667,7 @@ Future<void> f() async {
   }
 
   void test_await_in_for_in_iterable_is_clean() async {
-    _useLimit(0);
+    useLimit(0);
     await assertNoDiagnostics('''
 import 'dart:async';
 
@@ -769,7 +682,7 @@ Future<void> f() async {
   }
 
   void test_await_in_for_initializer_is_clean() async {
-    _useLimit(0);
+    useLimit(0);
     await assertNoDiagnostics('''
 import 'dart:async';
 
@@ -785,7 +698,7 @@ Future<void> f() async {
 
   void test_last_answer_wins_is_clean() async {
     // Started together, whoever answers last would win.
-    _useLimit(0);
+    useLimit(0);
     await assertNoDiagnostics('''
 Future<int> send(int part) async => part;
 
@@ -800,8 +713,8 @@ Future<int?> f(List<int> parts) async {
   }
 
   void test_sum_of_answers_fires() async {
-    _useLimit(0);
-    final source = '''
+    useLimit(0);
+    await assertFires('''
 Future<int> send(int part) async => part;
 
 Future<int> f(List<int> parts) async {
@@ -811,15 +724,12 @@ Future<int> f(List<int> parts) async {
   }
   return sum;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('await send(part)'), 'await send(part)'.length),
-    ]);
+''', 'await send(part)');
   }
 
   void test_answers_by_key_fire() async {
-    _useLimit(0);
-    final source = '''
+    useLimit(0);
+    await assertFires('''
 Future<int> send(int part) async => part;
 
 Future<Map<int, int>> f(List<int> parts) async {
@@ -829,14 +739,11 @@ Future<Map<int, int>> f(List<int> parts) async {
   }
   return answers;
 }
-''';
-    await assertDiagnostics(source, [
-      lint(source.indexOf('await send(part)'), 'await send(part)'.length),
-    ]);
+''', 'await send(part)');
   }
 
   void test_shared_effect_with_a_continuation_is_clean() async {
-    _useLimit(0);
+    useLimit(0);
     await assertNoDiagnostics('''
 class Session {
   Future<void> insert(int line) async {}
@@ -851,7 +758,7 @@ Future<void> f(Session session, List<int> lines) async {
   }
 
   void test_shared_effect_turned_into_a_future_is_clean() async {
-    _useLimit(0);
+    useLimit(0);
     await assertNoDiagnostics('''
 class Promise {
   Future<void> get toDart async {}
@@ -870,8 +777,8 @@ Future<void> f(Browser browser, List<String> texts) async {
   }
 
   void test_effect_on_what_each_step_has_fires_with_a_continuation() async {
-    _useLimit(0);
-    final source = '''
+    useLimit(0);
+    await assertFires('''
 class Session {
   Future<void> close() async {}
 }
@@ -881,12 +788,6 @@ Future<void> f(List<Session> sessions) async {
     await session.close().then((_) {});
   }
 }
-''';
-    await assertDiagnostics(source, [
-      lint(
-        source.indexOf('await session.close().then((_) {})'),
-        'await session.close().then((_) {})'.length,
-      ),
-    ]);
+''', 'await session.close().then((_) {})');
   }
 }

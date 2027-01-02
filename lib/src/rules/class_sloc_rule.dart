@@ -1,18 +1,14 @@
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
+import '../support/ast_tree.dart';
 import '../support/function_metrics.dart';
+import '../support/rule_scaffold.dart';
 import 'class_gate.dart';
 
-/// Reports class-like declarations whose code-line count exceeds the
-/// configured limit (`class_sloc.limit`, default 300).
-///
-/// Counts every distinct line occupied by non-comment, non-synthetic code
-/// tokens inside the declaration's span — including its methods,
-/// constructors, fields, and nested members — reusing [recordCodeTokenLines]
-/// so line semantics match `pqt_sloc`.
+/// Reports class-like declarations with more lines of code than the limit
+/// (`class_sloc`, default 300), counted like `pqt_sloc` with all members.
 class ClassSlocRule extends PqtClassRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -23,38 +19,26 @@ class ClassSlocRule extends PqtClassRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
-  /// Creates the rule with an optional injected configuration.
-  ClassSlocRule([
-    /// Optional project config override; `null` reads `pqt_dart.yaml`.
-    PqtConfig? config,
-  ]) : super(
-         'class_sloc',
-         code,
-         description: 'Lines of code per class-like declaration.',
-         config: config,
-         check: _checkClassSloc,
-       );
+  /// Creates the rule. Without [config], the settings of the package apply.
+  ClassSlocRule([PqtConfig? config])
+    : super(
+        'class_sloc',
+        code,
+        description: 'Lines of code per class-like declaration.',
+        config: config,
+        check: _checkLines,
+      );
 }
 
-/// Measures all distinct code lines inside [node] and reports when over limit.
-void _checkClassSloc(
-  /// Active gate state.
-  ClassGate gate,
+/// Reports [node] when it has too many lines of code.
+void _checkLines(
+  /// The open gate.
+  Gate gate,
 
-  /// Class-like declaration being measured.
+  /// The declaration to measure.
   AnnotatedNode node,
 ) {
   final unit = node.thisOrAncestorOfType<CompilationUnit>();
   if (unit == null) return;
-  final lineInfo = unit.lineInfo;
-  final lines = <int>{};
-  for (
-    Token? token = node.firstTokenAfterCommentAndMetadata;
-    token != null && token.offset < node.end;
-    token = token.next
-  ) {
-    if (token.isSynthetic || token is CommentToken) continue;
-    recordCodeTokenLines(token, lineInfo, lines);
-  }
-  reportClassWhenOver(gate, node, classLikeElement(node), lines.length);
+  reportClassWhenOver(gate, node, countLines(node.codeTokens, unit));
 }

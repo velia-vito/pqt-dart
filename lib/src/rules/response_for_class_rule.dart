@@ -3,10 +3,12 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
+import '../support/rule_scaffold.dart';
 import 'class_gate.dart';
 
-/// Reports class-like declarations whose response set exceeds the
-/// configured limit (`response_for_class.limit`, default 50).
+/// Reports class-like declarations that respond to more methods than the limit
+/// (`response_for_class`, default 50): their own, and each different one that they
+/// call.
 class ResponseForClassRule extends PqtClassRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -18,52 +20,30 @@ class ResponseForClassRule extends PqtClassRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
-  /// Creates the rule.
-  ResponseForClassRule([
-    /// Optional project config override; `null` reads `pqt_dart.yaml`.
-    PqtConfig? config,
-  ]) : super(
-         'response_for_class',
-         code,
-         description:
-             'Response set size (own + called methods) per declaration.',
-         config: config,
-         check: _checkResponseForClass,
-       );
+  /// Creates the rule. Without [config], the settings of the package apply.
+  ResponseForClassRule([PqtConfig? config])
+    : super(
+        'response_for_class',
+        code,
+        description:
+            'Response set size (own + called methods) per declaration.',
+        config: config,
+        check: _checkResponse,
+      );
 }
 
-/// Computes [node]'s response set and reports when it exceeds the gate limit.
-void _checkResponseForClass(
-  /// Active gate state.
-  ClassGate gate,
+/// Reports [node] when its own and called methods are over the limit.
+void _checkResponse(
+  /// The open gate.
+  Gate gate,
 
-  /// Class-like declaration being measured.
+  /// The declaration to measure.
   AnnotatedNode node,
 ) {
-  final element = classLikeElement(node);
-  if (element is! InstanceElement) return;
-  final responseSet = <MethodElement>{...element.methods};
-  _collectCalls(node, node, responseSet);
-  reportClassWhenOver(gate, node, element, responseSet.length);
-}
-
-/// Adds every distinct method called in [node]'s subtree to [calls].
-void _collectCalls(
-  /// Current AST node.
-  AstNode node,
-
-  /// Root declaration node.
-  AstNode start,
-
-  /// Accumulator for distinct called methods.
-  Set<MethodElement> calls,
-) {
-  if (node is MethodInvocation) {
-    final element = node.methodName.element;
-    if (element is MethodElement) calls.add(element);
-  }
-  if (node != start && isClassLikeDeclaration(node)) return;
-  for (final child in node.childEntities.whereType<AstNode>()) {
-    _collectCalls(child, start, calls);
-  }
+  final methods = <MethodElement>{...?classLikeElement(node)?.methods};
+  walkClass(node, (inner) {
+    final called = inner is MethodInvocation ? inner.methodName.element : null;
+    if (called is MethodElement) methods.add(called);
+  });
+  reportClassWhenOver(gate, node, methods.length);
 }
