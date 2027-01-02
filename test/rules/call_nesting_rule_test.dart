@@ -7,6 +7,7 @@ import 'package:test_reflective_loader/test_reflective_loader.dart';
 void main() {
   defineReflectiveSuite(() {
     defineReflectiveTests(CallNestingRuleTest);
+    defineReflectiveTests(CallNestingRuleFlutterTest);
   });
 }
 
@@ -297,6 +298,80 @@ int sink(int x) => x;
     // declaration name.
     await assertDiagnostics(source, [
       lint(source.indexOf('host'), 'host'.length),
+    ]);
+  }
+}
+
+/// Widget trees, with Flutter available.
+@reflectiveTest
+class CallNestingRuleFlutterTest extends AnalysisRuleTest {
+  @override
+  bool get addFlutterPackageDep => true;
+
+  @override
+  void setUp() {
+    rule = CallNestingRule(nestingConfigWithLimit(1));
+    super.setUp();
+  }
+
+  void test_widget_tree_adds_no_level() async {
+    await assertNoDiagnostics('''
+import 'package:flutter/widgets.dart';
+
+Widget build() => Column(
+  children: [
+    Row(children: [Container(child: Column(children: [Text('a')]))]),
+  ],
+);
+''');
+  }
+
+  void test_own_widgets_and_helpers_add_no_level() async {
+    await assertNoDiagnostics('''
+import 'package:flutter/widgets.dart';
+
+class Panel extends StatelessWidget {
+  const Panel({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => framed(framed(Panel(child: child)));
+}
+
+Widget framed(Widget child) => Container(child: child);
+''');
+  }
+
+  void test_calls_inside_a_widget_tree_still_nest() async {
+    final source = '''
+import 'package:flutter/widgets.dart';
+
+String twice(String text) => text + text;
+
+Widget build() => Column(children: [Text(twice(twice('a')))]);
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('build'), 'build'.length),
+    ]);
+  }
+
+  void test_own_objects_inside_a_widget_tree_still_nest() async {
+    final source = '''
+import 'package:flutter/widgets.dart';
+
+class Name {
+  const Name(this.text);
+
+  final String text;
+}
+
+String textOf(Name name) => name.text;
+
+Widget build() => Row(children: [Text(textOf(Name('a')))]);
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('build'), 'build'.length),
     ]);
   }
 }

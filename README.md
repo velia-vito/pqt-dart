@@ -258,6 +258,12 @@ spreads are transparent. Closures count toward the enclosing named
 function; nested named functions measure independently; super-constructor
 invocations (initializer lists) are never measured.
 
+The pieces of a widget tree add no level, because nesting them is how Flutter
+describes a screen: objects of Flutter's (`Padding(…)`, `EdgeInsets.all(…)`) and
+every call that returns a `Widget`, own widgets and helpers included. Other
+calls inside of the tree nest as anywhere else, so
+`Text(format(round(parse(x))))` has depth 3.
+
 Options: `enabled`, `limit`.
 
 ```yaml

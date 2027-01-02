@@ -2,10 +2,14 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../config.dart';
+import '../support/platform_types.dart';
 import 'function_gate.dart';
 
 /// Reports functions whose call-argument nesting depth exceeds the
 /// configured limit (`call_nesting.limit`, default 4).
+///
+/// The pieces of a widget tree add no level: Flutter describes what is on the
+/// screen by nesting them. Calls inside of the tree nest as anywhere else.
 class CallNestingRule extends PqtFunctionRule {
   /// The diagnostic code reported by this rule.
   static const LintCode code = LintCode(
@@ -56,14 +60,17 @@ int _visitDepth(
   int maxDepth,
 ) {
   if (_isNestedFunctionBoundary(node)) return maxDepth;
-  if (_isCallLike(node)) return _visitCall(node, argDepth, maxDepth);
+  if (node is Expression && _isCallLike(node)) {
+    return _visitCall(node, argDepth, maxDepth);
+  }
   return _visitChildren(node, argDepth, maxDepth);
 }
 
-/// Scores a call-like [node], incrementing depth only inside its argument list.
+/// Scores a call-like [node], incrementing depth only inside its argument list,
+/// and not at all for a piece of a widget tree.
 int _visitCall(
-  /// The call-like AST node.
-  AstNode node,
+  /// The call-like expression.
+  Expression node,
 
   /// Nesting level enclosing the call itself.
   int argDepth,
@@ -71,7 +78,7 @@ int _visitCall(
   /// Deepest call-argument nesting seen so far.
   int maxDepth,
 ) {
-  final depth = argDepth + 1;
+  final depth = isWidgetTreePiece(node) ? argDepth : argDepth + 1;
   var best = depth > maxDepth ? depth : maxDepth;
   for (final child in node.childEntities.whereType<AstNode>()) {
     if (child is ArgumentList) {
