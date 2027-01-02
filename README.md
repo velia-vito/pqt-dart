@@ -616,7 +616,8 @@ an unawaited `Future` inside an `async` function when subsequent statements
 in the same block touch the same receiver, variable, parameter, or field
 before it can return. A `Future` that is kept in a variable and awaited further
 down runs alongside the code in between on purpose; that code may read the same
-state, but not assign to it or call methods on it.
+state, but not assign to it or call methods on it. Awaiting it through
+`.timeout(limit)` or another method of `Future` is awaiting it.
 
 Options: `enabled`, `limit`.
 

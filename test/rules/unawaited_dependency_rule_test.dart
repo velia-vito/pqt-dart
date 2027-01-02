@@ -290,4 +290,40 @@ void build() {
 }
 ''');
   }
+
+  void test_awaiting_through_a_continuation_is_awaiting() async {
+    await assertNoDiagnostics('''
+class Server {
+  Future<int> open() async => 0;
+
+  void close() {}
+}
+
+Future<int> run(Server server) async {
+  final opening = server.open();
+  final port = await opening.then((port) => port);
+  server.close();
+  return port;
+}
+''');
+  }
+
+  void test_change_before_awaiting_through_a_continuation_fires() async {
+    final source = '''
+class Server {
+  Future<int> open() async => 0;
+
+  void close() {}
+}
+
+Future<int> run(Server server) async {
+  final opening = server.open();
+  server.close();
+  return await opening.then((port) => port);
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('server.open()'), 'server.open()'.length),
+    ]);
+  }
 }

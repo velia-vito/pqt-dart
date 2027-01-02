@@ -77,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pqt_await_in_loop`: loops in which the last answer wins have to run in order.
 - `pqt_await_in_loop`: a call for its effect is still one with `.timeout(limit)`
   or `.toDart` behind it.
+- `pqt_unawaited_dependency`: `await future.timeout(limit)` awaits the future.
 
 ## [1.0.0-rc] - 2026-12-29
 
